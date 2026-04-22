@@ -1,0 +1,611 @@
+// lib/admin_register_page.dart
+import 'dart:convert';
+import 'package:centraliseapp/ApiConfig.dart';
+import 'package:centraliseapp/admin_users_page.dart' as AppConfig;
+import 'package:flutter/material.dart';
+import 'package:http/http.dart' as http;
+import 'config.dart';
+
+class AdminRegisterPage extends StatefulWidget {
+  final String jwt;
+  const AdminRegisterPage({super.key, required this.jwt});
+
+  @override
+  State<AdminRegisterPage> createState() => _AdminRegisterPageState();
+}
+
+class _AdminRegisterPageState extends State<AdminRegisterPage> {
+  final _fullNameController = TextEditingController();
+  final _emailController = TextEditingController();
+  final _usernameController = TextEditingController();
+  final _passwordController = TextEditingController();
+  final _confirmPasswordController = TextEditingController();
+  final _employeeIdController = TextEditingController();
+  final _fieldNameController = TextEditingController();
+
+  bool _showPassword = false;
+  bool _showConfirmPassword = false;
+  bool _isLoading = false;
+
+  final List<String> roles = [
+    "User",
+    "Manager",
+    "Admin",
+    "HR",
+    "Approver",
+    "Traveladmin",
+    "SeniorManager",
+    "IT Team",
+    "Analysis Team",
+    "Analysis User",
+    "Piping Team",
+    "Piping User",
+    "MarketingPerson",
+    "TechnicalPerson",
+    "CommercialPerson",
+    "DCC",
+  ];
+  String selectedRole = "User";
+
+  // Role accent colors
+  Color _roleColor(String role) {
+    switch (role) {
+      case 'Admin':
+        return const Color(0xFF6366F1);
+      case 'Manager':
+        return const Color(0xFF0EA5E9);
+      case 'HR':
+        return const Color(0xFFEC4899);
+      case 'Approver':
+        return const Color(0xFF10B981);
+      case 'Traveladmin':
+        return const Color(0xFF14B8A6);
+      case 'SeniorManager':
+        return const Color(0xFF8B5CF6);
+      case 'IT Team':
+        return const Color(0xFFF59E0B);
+      case 'Analysis Team':
+        return const Color(0xFF8B5CF6);
+      case 'Analysis User':
+        return const Color(0xFF7C3AED);
+      case 'Piping Team':
+        return const Color(0xFF0891B2);
+      case 'Piping User':
+        return const Color(0xFF06B6D4);
+      case 'MarketingPerson':
+        return const Color.fromARGB(255, 101, 110, 112);
+      case 'TechnicalPerson':
+        return const Color.fromARGB(255, 34, 87, 97);
+      case 'CommercialPerson':
+        return const Color.fromARGB(255, 13, 212, 6);
+      case 'DCC':
+        return const Color.fromARGB(255, 17, 33, 36);
+      default:
+        return const Color(0xFF6B7280);
+    }
+  }
+
+  @override
+  void dispose() {
+    _fullNameController.dispose();
+    _emailController.dispose();
+    _usernameController.dispose();
+    _passwordController.dispose();
+    _confirmPasswordController.dispose();
+    _employeeIdController.dispose();
+    _fieldNameController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _registerUserAsAdmin() async {
+    final body = {
+      'fullName': _fullNameController.text.trim(),
+      'email': _emailController.text.trim(),
+      'username': _usernameController.text.trim(),
+      'password': _passwordController.text,
+      'confirmPassword': _confirmPasswordController.text,
+      'role': selectedRole,
+      'employeeId': _employeeIdController.text.trim(),
+      'department': _fieldNameController.text.trim(),
+    };
+
+    setState(() => _isLoading = true);
+
+    try {
+      final resp = await http.post(
+        Uri.parse('${ApiConfig.baseUrl}/auth/admin-register'),
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': 'Bearer ${widget.jwt}',
+        },
+        body: json.encode(body),
+      );
+
+      setState(() => _isLoading = false);
+
+      if (resp.statusCode == 200) {
+        _showToast('User created successfully', success: true);
+        Navigator.pop(context);
+      } else {
+        String msg = 'Failed (${resp.statusCode})';
+        try {
+          msg = json.decode(resp.body)['error'] ?? msg;
+        } catch (_) {}
+        _showToast(msg, success: false);
+      }
+    } catch (e) {
+      setState(() => _isLoading = false);
+      _showToast('Error: $e', success: false);
+    }
+  }
+
+  void _showToast(String msg, {required bool success}) {
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Row(
+          children: [
+            Icon(
+              success ? Icons.check_circle_rounded : Icons.error_rounded,
+              color: Colors.white,
+              size: 18,
+            ),
+            const SizedBox(width: 10),
+            Expanded(child: Text(msg, style: const TextStyle(fontSize: 13))),
+          ],
+        ),
+        backgroundColor: success
+            ? const Color(0xFF10B981)
+            : const Color(0xFFEF4444),
+        behavior: SnackBarBehavior.floating,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+        margin: const EdgeInsets.all(16),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: const Color(0xFFF8F9FC),
+      appBar: AppBar(
+        backgroundColor: Colors.white,
+        elevation: 0,
+        leading: IconButton(
+          icon: const Icon(Icons.arrow_back_rounded, color: Color(0xFF111827)),
+          onPressed: () => Navigator.pop(context),
+        ),
+        title: const Text(
+          'Create User',
+          style: TextStyle(
+            color: Color(0xFF111827),
+            fontWeight: FontWeight.w700,
+            fontSize: 17,
+            letterSpacing: -0.3,
+          ),
+        ),
+        bottom: PreferredSize(
+          preferredSize: const Size.fromHeight(1),
+          child: Container(height: 1, color: const Color(0xFFEEF0F6)),
+        ),
+      ),
+      body: Center(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.all(24),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 560),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                // Header card
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.all(20),
+                  decoration: BoxDecoration(
+                    gradient: const LinearGradient(
+                      colors: [Color(0xFF6366F1), Color(0xFF8B5CF6)],
+                      begin: Alignment.topLeft,
+                      end: Alignment.bottomRight,
+                    ),
+                    borderRadius: BorderRadius.circular(16),
+                  ),
+                  child: Row(
+                    children: [
+                      Container(
+                        width: 48,
+                        height: 48,
+                        decoration: BoxDecoration(
+                          color: Colors.white.withOpacity(0.2),
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                        child: const Icon(
+                          Icons.person_add_rounded,
+                          color: Colors.white,
+                          size: 24,
+                        ),
+                      ),
+                      const SizedBox(width: 14),
+                      const Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'New Account',
+                            style: TextStyle(
+                              color: Colors.white,
+                              fontWeight: FontWeight.w700,
+                              fontSize: 16,
+                              letterSpacing: -0.3,
+                            ),
+                          ),
+                          SizedBox(height: 2),
+                          Text(
+                            'Fill in the details below',
+                            style: TextStyle(
+                              color: Colors.white70,
+                              fontSize: 12,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+
+                const SizedBox(height: 24),
+
+                // Section: Personal Info
+                _SectionLabel(label: 'Personal Information'),
+                const SizedBox(height: 12),
+                _buildCard([
+                  _Field(
+                    controller: _fullNameController,
+                    label: 'Full Name',
+                    icon: Icons.badge_rounded,
+                  ),
+                  _Field(
+                    controller: _emailController,
+                    label: 'Email Address',
+                    icon: Icons.email_rounded,
+                    keyboardType: TextInputType.emailAddress,
+                  ),
+                  _Field(
+                    controller: _usernameController,
+                    label: 'Username',
+                    icon: Icons.alternate_email_rounded,
+                  ),
+                ]),
+
+                const SizedBox(height: 20),
+
+                // Section: Employment
+                _SectionLabel(label: 'Employment Details'),
+                const SizedBox(height: 12),
+                _buildCard([
+                  _Field(
+                    controller: _employeeIdController,
+                    label: 'Employee ID',
+                    icon: Icons.numbers_rounded,
+                  ),
+                  _Field(
+                    controller: _fieldNameController,
+                    label: 'Department',
+                    icon: Icons.business_rounded,
+                  ),
+                  // Role picker
+                  _RolePicker(
+                    roles: roles,
+                    selected: selectedRole,
+                    roleColor: _roleColor,
+                    onChanged: (v) => setState(() => selectedRole = v),
+                  ),
+                ]),
+
+                const SizedBox(height: 20),
+
+                // Section: Security
+                _SectionLabel(label: 'Security'),
+                const SizedBox(height: 12),
+                _buildCard([
+                  _Field(
+                    controller: _passwordController,
+                    label: 'Password',
+                    icon: Icons.lock_rounded,
+                    obscure: !_showPassword,
+                    suffix: IconButton(
+                      icon: Icon(
+                        _showPassword
+                            ? Icons.visibility_off_rounded
+                            : Icons.visibility_rounded,
+                        size: 18,
+                        color: const Color(0xFF9CA3AF),
+                      ),
+                      onPressed: () =>
+                          setState(() => _showPassword = !_showPassword),
+                    ),
+                  ),
+                  _Field(
+                    controller: _confirmPasswordController,
+                    label: 'Confirm Password',
+                    icon: Icons.lock_outline_rounded,
+                    obscure: !_showConfirmPassword,
+                    isLast: true,
+                    suffix: IconButton(
+                      icon: Icon(
+                        _showConfirmPassword
+                            ? Icons.visibility_off_rounded
+                            : Icons.visibility_rounded,
+                        size: 18,
+                        color: const Color(0xFF9CA3AF),
+                      ),
+                      onPressed: () => setState(
+                        () => _showConfirmPassword = !_showConfirmPassword,
+                      ),
+                    ),
+                  ),
+                ]),
+
+                const SizedBox(height: 28),
+
+                // Submit button
+                SizedBox(
+                  width: double.infinity,
+                  height: 50,
+                  child: _isLoading
+                      ? Container(
+                          decoration: BoxDecoration(
+                            gradient: const LinearGradient(
+                              colors: [Color(0xFF6366F1), Color(0xFF8B5CF6)],
+                            ),
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                          child: const Center(
+                            child: SizedBox(
+                              width: 22,
+                              height: 22,
+                              child: CircularProgressIndicator(
+                                color: Colors.white,
+                                strokeWidth: 2.5,
+                              ),
+                            ),
+                          ),
+                        )
+                      : GestureDetector(
+                          onTap: _registerUserAsAdmin,
+                          child: Container(
+                            decoration: BoxDecoration(
+                              gradient: const LinearGradient(
+                                colors: [Color(0xFF6366F1), Color(0xFF8B5CF6)],
+                                begin: Alignment.topLeft,
+                                end: Alignment.bottomRight,
+                              ),
+                              borderRadius: BorderRadius.circular(12),
+                              boxShadow: [
+                                BoxShadow(
+                                  color: const Color(
+                                    0xFF6366F1,
+                                  ).withOpacity(0.35),
+                                  blurRadius: 12,
+                                  offset: const Offset(0, 4),
+                                ),
+                              ],
+                            ),
+                            child: const Center(
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Icon(
+                                    Icons.person_add_rounded,
+                                    color: Colors.white,
+                                    size: 18,
+                                  ),
+                                  SizedBox(width: 8),
+                                  Text(
+                                    'Create User',
+                                    style: TextStyle(
+                                      color: Colors.white,
+                                      fontWeight: FontWeight.w700,
+                                      fontSize: 15,
+                                      letterSpacing: -0.2,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ),
+                ),
+                const SizedBox(height: 24),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildCard(List<Widget> children) {
+    return Container(
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: const Color(0xFFEEF0F6)),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withOpacity(0.04),
+            blurRadius: 8,
+            offset: const Offset(0, 2),
+          ),
+        ],
+      ),
+      child: Column(children: children),
+    );
+  }
+}
+
+// ── Section label ─────────────────────────────────────────────────────────────
+class _SectionLabel extends StatelessWidget {
+  final String label;
+  const _SectionLabel({required this.label});
+
+  @override
+  Widget build(BuildContext context) {
+    return Text(
+      label.toUpperCase(),
+      style: const TextStyle(
+        fontSize: 11,
+        fontWeight: FontWeight.w700,
+        color: Color(0xFF9CA3AF),
+        letterSpacing: 1.0,
+      ),
+    );
+  }
+}
+
+// ── Individual field row ──────────────────────────────────────────────────────
+class _Field extends StatelessWidget {
+  final TextEditingController controller;
+  final String label;
+  final IconData icon;
+  final bool obscure;
+  final bool isLast;
+  final TextInputType keyboardType;
+  final Widget? suffix;
+
+  const _Field({
+    required this.controller,
+    required this.label,
+    required this.icon,
+    this.obscure = false,
+    this.isLast = false,
+    this.keyboardType = TextInputType.text,
+    this.suffix,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      children: [
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+          child: Row(
+            children: [
+              Container(
+                width: 32,
+                height: 32,
+                decoration: BoxDecoration(
+                  color: const Color(0xFFF0F0FE),
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: Icon(icon, size: 16, color: const Color(0xFF6366F1)),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: TextField(
+                  controller: controller,
+                  obscureText: obscure,
+                  keyboardType: keyboardType,
+                  style: const TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w500,
+                    color: Color(0xFF111827),
+                  ),
+                  decoration: InputDecoration(
+                    labelText: label,
+                    labelStyle: const TextStyle(
+                      fontSize: 13,
+                      color: Color(0xFF9CA3AF),
+                      fontWeight: FontWeight.w500,
+                    ),
+                    border: InputBorder.none,
+                    suffixIcon: suffix,
+                    isDense: true,
+                    contentPadding: const EdgeInsets.symmetric(vertical: 14),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+        if (!isLast)
+          const Divider(height: 1, indent: 60, color: Color(0xFFF3F4F6)),
+      ],
+    );
+  }
+}
+
+// ── Role picker ───────────────────────────────────────────────────────────────
+class _RolePicker extends StatelessWidget {
+  final List<String> roles;
+  final String selected;
+  final Color Function(String) roleColor;
+  final ValueChanged<String> onChanged;
+
+  const _RolePicker({
+    required this.roles,
+    required this.selected,
+    required this.roleColor,
+    required this.onChanged,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+      child: Row(
+        children: [
+          Container(
+            width: 32,
+            height: 32,
+            decoration: BoxDecoration(
+              color: roleColor(selected).withOpacity(0.12),
+              borderRadius: BorderRadius.circular(8),
+            ),
+            child: Icon(
+              Icons.shield_rounded,
+              size: 16,
+              color: roleColor(selected),
+            ),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: DropdownButtonHideUnderline(
+              child: DropdownButton<String>(
+                value: selected,
+                isExpanded: true,
+                icon: const Icon(
+                  Icons.keyboard_arrow_down_rounded,
+                  color: Color(0xFF9CA3AF),
+                  size: 20,
+                ),
+                style: const TextStyle(
+                  fontSize: 14,
+                  fontWeight: FontWeight.w500,
+                  color: Color(0xFF111827),
+                ),
+                items: roles.map((r) {
+                  return DropdownMenuItem(
+                    value: r,
+                    child: Row(
+                      children: [
+                        Container(
+                          width: 8,
+                          height: 8,
+                          decoration: BoxDecoration(
+                            color: roleColor(r),
+                            shape: BoxShape.circle,
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        Text(r),
+                      ],
+                    ),
+                  );
+                }).toList(),
+                onChanged: (v) => onChanged(v!),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
