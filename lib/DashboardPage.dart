@@ -1,18 +1,23 @@
 // lib/dashboard_page.dart
 import 'dart:math' as math;
+import 'package:centraliseapp/AccessRequestsAdminPage.dart';
 import 'package:centraliseapp/ApiConfig.dart';
 import 'package:centraliseapp/DeveloperDocsPage.dart';
+import 'package:centraliseapp/RequestAccessPage.dart';
 import 'package:centraliseapp/admin_users_page.dart';
 import 'package:centraliseapp/app_urls.dart';
 import 'package:centraliseapp/main.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:http/http.dart' as http;
 import 'package:url_launcher/url_launcher.dart';
 import 'admin_register_page.dart';
 import 'pending_users_page.dart';
 import 'web_redirect_stub.dart' if (dart.library.html) 'web_redirect_web.dart';
+import 'dart:convert';
+import 'package:http/http.dart' as http;
 
-final themeNotifier = ValueNotifier<ThemeMode>(ThemeMode.dark);
+final themeNotifier = ValueNotifier<ThemeMode>(ThemeMode.light);
 
 // ── Design Tokens ─────────────────────────────────────────────────────────────
 class AppTheme {
@@ -31,11 +36,11 @@ class AppTheme {
   Color get borderLight =>
       isDark ? const Color(0xFF2E3559) : const Color(0xFFC0C4E8);
   Color get textPri =>
-      isDark ? const Color(0xFFF0F2FF) : const Color(0xFF0D0F1A);
+      isDark ? const Color(0xFFFFFFFF) : const Color(0xFF060818);
   Color get textSec =>
-      isDark ? const Color(0xFF8B93BE) : const Color(0xFF4A5080);
+      isDark ? const Color(0xFFB8BFFF) : const Color(0xFF1E2545);
   Color get textMuted =>
-      isDark ? const Color(0xFF4E5580) : const Color(0xFF9097C0);
+      isDark ? const Color(0xFF8B93BE) : const Color(0xFF4A5280);
 
   static const accent1 = Color(0xFF6C63FF);
   static const accent2 = Color(0xFF3ECFFF);
@@ -111,10 +116,11 @@ final _sampleNotifications = [
 ];
 
 // ── Main Page ─────────────────────────────────────────────────────────────────
-class DashboardPage extends StatelessWidget {
+class DashboardPage extends StatefulWidget {
   final String jwt;
   final String role;
   final String email;
+  final List<String> enabledApps;
   final Future<void> Function() onLogout;
 
   const DashboardPage({
@@ -122,11 +128,46 @@ class DashboardPage extends StatelessWidget {
     required this.jwt,
     required this.role,
     required this.email,
+    required this.enabledApps,
     required this.onLogout,
   });
 
+  @override
+  State<DashboardPage> createState() => _DashboardPageState();
+}
+
+class _DashboardPageState extends State<DashboardPage> {
+  int _pendingRequestCount = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadPendingCount();
+  }
+
+  Future<void> _loadPendingCount() async {
+    final isAdmin = widget.enabledApps.contains('centraladmin');
+    if (!isAdmin) return;
+    try {
+      final resp = await http.get(
+        Uri.parse(
+          '${ApiConfig.baseUrl}/auth/admin/access-requests?status=Pending',
+        ),
+        headers: {
+          'Authorization': 'Bearer ${widget.jwt}',
+          'Accept': 'application/json',
+        },
+      );
+      if (resp.statusCode == 200) {
+        final list = json.decode(resp.body) as List;
+        if (mounted) setState(() => _pendingRequestCount = list.length);
+      }
+    } catch (_) {}
+  }
+
   static final List<_AppTile> _allApps = [
     _AppTile(
+      appKey: 'hiring', // NEW
       title: 'Hiring App',
       subtitle: 'Recruitment & HR',
       badge: 'HR',
@@ -138,16 +179,9 @@ class DashboardPage extends StatelessWidget {
         badgeBg: Color(0xFF0C2D40),
         badgeText: Color(0xFF38BDF8),
       ),
-      allowedRoles: [
-        'User',
-        'Manager',
-        'Admin',
-        'HR',
-        'Approver',
-        'SeniorManager',
-      ],
     ),
     _AppTile(
+      appKey: 'travel', // NEW
       title: 'Travel App',
       subtitle: 'Logistics & Booking',
       badge: 'TRAVEL',
@@ -159,15 +193,9 @@ class DashboardPage extends StatelessWidget {
         badgeBg: Color(0xFF0C2D22),
         badgeText: Color(0xFF34D399),
       ),
-      allowedRoles: [
-        'User',
-        'Manager',
-        'Admin',
-        'SeniorManager',
-        'Traveladmin',
-      ],
     ),
     _AppTile(
+      appKey: 'emailcontacts', // NEW
       title: 'Email Extraction',
       subtitle: 'Contact Management',
       badge: 'CONTACTS',
@@ -179,9 +207,9 @@ class DashboardPage extends StatelessWidget {
         badgeBg: Color(0xFF2D200A),
         badgeText: Color(0xFFFBBF24),
       ),
-      allowedRoles: ['User', 'Manager', 'Admin', 'IT Team', 'SeniorManager'],
     ),
     _AppTile(
+      appKey: 'padeye', // NEW
       title: 'Calculations',
       subtitle: 'Analysis & Engineering',
       badge: 'TOOLS',
@@ -193,17 +221,9 @@ class DashboardPage extends StatelessWidget {
         badgeBg: Color(0xFF2D0A20),
         badgeText: Color(0xFFF472B6),
       ),
-      allowedRoles: [
-        'Manager',
-        'Admin',
-        'SeniorManager',
-        'Analysis Team',
-        'Analysis User',
-        'Piping Team',
-        'Piping User',
-      ],
     ),
     _AppTile(
+      appKey: 'developerdocs', // NEW
       title: 'Developer Docs',
       subtitle: 'API Reference',
       badge: 'DOCS',
@@ -215,10 +235,9 @@ class DashboardPage extends StatelessWidget {
         badgeBg: Color(0xFF1A1530),
         badgeText: Color(0xFFB8AFFF),
       ),
-      allowedRoles: ['Admin', 'Developer'],
     ),
-
     _AppTile(
+      appKey: 'plasma', // NEW
       title: 'Plasma',
       subtitle: 'Calendar & Planning',
       badge: 'PLASMA',
@@ -230,23 +249,10 @@ class DashboardPage extends StatelessWidget {
         badgeBg: Color(0xFF0C2D16),
         badgeText: Color(0xFF22C55E),
       ),
-      allowedRoles: [
-        'User',
-        'Admin',
-        'Manager',
-        'Employee',
-        'Senior Manager',
-        'MarketingPerson',
-        'TechnicalPerson',
-        'CommercialPerson',
-        'DCC',
-      ],
     ),
   ];
-
   Future<void> _openPlasmaApp() async {
-    // Pass JWT directly — Plasma SplashPage reads ?token= from URL
-    final safeToken = Uri.encodeComponent(jwt);
+    final safeToken = Uri.encodeComponent(widget.jwt);
     final url = '${AppUrls.plasmaBaseUrl}?token=$safeToken';
     if (kIsWeb) {
       WebRedirect.redirect(url);
@@ -258,7 +264,7 @@ class DashboardPage extends StatelessWidget {
   Future<void> _openHiringApp() async {
     final uri = Uri.parse(
       '${AppUrls.hiringSsoBase}/Sso/ExternalLogin',
-    ).replace(queryParameters: {'token': jwt, 'returnUrl': '/'});
+    ).replace(queryParameters: {'token': widget.jwt, 'returnUrl': '/'});
     if (kIsWeb)
       WebRedirect.redirect(uri.toString());
     else if (await canLaunchUrl(uri))
@@ -268,7 +274,7 @@ class DashboardPage extends StatelessWidget {
   Future<void> _openTravelApp() async {
     final uri = Uri.parse(
       '${AppUrls.travelSsoBase}/Sso/ExternalLogin',
-    ).replace(queryParameters: {'token': jwt, 'returnUrl': '/'});
+    ).replace(queryParameters: {'token': widget.jwt, 'returnUrl': '/'});
     if (kIsWeb)
       WebRedirect.redirect(uri.toString());
     else if (await canLaunchUrl(uri))
@@ -286,7 +292,7 @@ class DashboardPage extends StatelessWidget {
       case AppType.emailContacts:
         final uri = Uri.parse(
           '${ApiConfig.djangoUrl}/sso/',
-        ).replace(queryParameters: {'token': jwt});
+        ).replace(queryParameters: {'token': widget.jwt});
         if (kIsWeb)
           WebRedirect.redirect(uri.toString());
         else if (await canLaunchUrl(uri))
@@ -294,7 +300,7 @@ class DashboardPage extends StatelessWidget {
       case AppType.padeye:
         final uri = Uri.parse(
           '${ApiConfig.padeyeUrl}/sso/',
-        ).replace(queryParameters: {'token': jwt});
+        ).replace(queryParameters: {'token': widget.jwt}); // ← widget.jwt
         if (kIsWeb)
           WebRedirect.redirect(uri.toString());
         else if (await canLaunchUrl(uri))
@@ -316,9 +322,9 @@ class DashboardPage extends StatelessWidget {
   }
 
   String get _initials {
-    final parts = email.split('@').first.split('.');
+    final parts = widget.email.split('@').first.split('.');
     if (parts.length >= 2) return '${parts[0][0]}${parts[1][0]}'.toUpperCase();
-    return email.isNotEmpty ? email[0].toUpperCase() : '?';
+    return widget.email.isNotEmpty ? widget.email[0].toUpperCase() : '?';
   }
 
   static String _computeGreeting() {
@@ -336,10 +342,9 @@ class DashboardPage extends StatelessWidget {
         final isDark = mode == ThemeMode.dark;
         final theme = AppTheme(isDark);
         final apps = _allApps
-            .where(
-              (a) => a.allowedRoles.isEmpty || a.allowedRoles.contains(role),
-            )
+            .where((a) => widget.enabledApps.contains(a.appKey))
             .toList();
+        final isAdmin = widget.enabledApps.contains('centraladmin');
 
         return LayoutBuilder(
           builder: (context, constraints) {
@@ -383,23 +388,27 @@ class DashboardPage extends StatelessWidget {
                       children: [
                         if (!isMobile)
                           _Sidebar(
-                            email: email,
-                            role: role,
+                            email: widget.email,
+                            role: widget.role,
                             initials: _initials,
-                            jwt: jwt,
-                            onLogout: onLogout,
+                            jwt: widget.jwt,
+                            onLogout: widget.onLogout,
                             theme: theme,
+                            isAdmin: isAdmin,
+                            pendingRequestCount: _pendingRequestCount, // NEW
                           ),
                         Expanded(
                           child: Column(
                             children: [
                               _TopBar(
-                                email: email,
+                                email: widget.email,
                                 greeting: _computeGreeting(),
-                                role: role,
-                                jwt: jwt,
+                                role: widget.role,
+                                jwt: widget.jwt,
                                 theme: theme,
                                 isDark: isDark,
+                                isAdmin: isAdmin,
+                                enabledApps: widget.enabledApps,
                               ),
                               Expanded(
                                 child: _MainContent(
@@ -1401,7 +1410,8 @@ class _TopBar extends StatelessWidget {
   final String email, greeting, role, jwt;
   final AppTheme theme;
   final bool isDark;
-
+  final bool isAdmin; // NEW
+  final List<String> enabledApps; // NEW
   const _TopBar({
     required this.email,
     required this.greeting,
@@ -1409,7 +1419,33 @@ class _TopBar extends StatelessWidget {
     required this.jwt,
     required this.theme,
     required this.isDark,
+    required this.isAdmin, // NEW
+    required this.enabledApps, // NEW
   });
+
+  Widget _buildRequestAccessButton(BuildContext context) {
+    final allAppKeys = [
+      'hiring',
+      'travel',
+      'plasma',
+      'padeye',
+      'emailcontacts',
+      'developerdocs',
+    ];
+    // Import enabledApps in _TopBar
+    // We'll pass it as parameter
+    return _IconChip(
+      icon: Icons.add_circle_rounded,
+      label: 'Request Access',
+      theme: theme,
+      onTap: () => Navigator.push(
+        context,
+        MaterialPageRoute(
+          builder: (_) => RequestAccessPage(jwt: jwt, enabledApps: enabledApps),
+        ),
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -1460,8 +1496,35 @@ class _TopBar extends StatelessWidget {
           ),
           const Spacer(),
           _ThemeToggle(isDark: isDark),
-          if (role == 'Admin') ...[
+          // Show Request Access button if user doesn't have all apps
+          if (![
+            'hiring',
+            'travel',
+            'plasma',
+            'padeye',
+            'emailcontacts',
+            'developerdocs',
+          ].every((k) => enabledApps.contains(k))) ...[
             const SizedBox(width: 12),
+            _IconChip(
+              icon: Icons.add_circle_rounded,
+              label: 'Request Access',
+              theme: t,
+              onTap: () => Navigator.push(
+                context,
+                MaterialPageRoute(
+                  builder: (_) =>
+                      RequestAccessPage(jwt: jwt, enabledApps: enabledApps),
+                ),
+              ),
+            ),
+          ],
+          const SizedBox(width: 12),
+
+          if (isAdmin) ...[
+            // CHA _buildRequestAccessButton(context),NGED
+            const SizedBox(width: 12),
+
             _IconChip(
               icon: Icons.pending_actions_rounded,
               label: 'Pending',
@@ -1644,6 +1707,8 @@ class _Sidebar extends StatelessWidget {
   final String email, role, initials, jwt;
   final Future<void> Function() onLogout;
   final AppTheme theme;
+  final bool isAdmin; // NEW
+  final int pendingRequestCount; // NEW
 
   const _Sidebar({
     required this.email,
@@ -1652,6 +1717,8 @@ class _Sidebar extends StatelessWidget {
     required this.jwt,
     required this.onLogout,
     required this.theme,
+    required this.isAdmin, // NEW
+    this.pendingRequestCount = 0,
   });
 
   @override
@@ -1730,7 +1797,7 @@ class _Sidebar extends StatelessWidget {
                     active: true,
                     theme: t,
                   ),
-                  if (role == 'Admin') ...[
+                  if (isAdmin) ...[
                     const SizedBox(height: 12),
                     Padding(
                       padding: const EdgeInsets.symmetric(
@@ -1742,11 +1809,29 @@ class _Sidebar extends StatelessWidget {
                         style: TextStyle(
                           fontSize: 10,
                           fontWeight: FontWeight.w700,
-                          color: t.textMuted.withOpacity(0.7),
+                          color: t.isDark
+                              ? t.textMuted.withOpacity(0.7)
+                              : const Color(0xFF374151),
                           letterSpacing: 1.4,
                         ),
                       ),
                     ),
+                    if (isAdmin) ...[
+                      // ... existing items ...
+                      _SidebarItem(
+                        icon: Icons.request_page_rounded,
+                        label: 'Access Requests',
+
+                        theme: t,
+                        badge: pendingRequestCount, // NEW
+                        onTap: () => Navigator.push(
+                          context,
+                          MaterialPageRoute(
+                            builder: (_) => AccessRequestsAdminPage(jwt: jwt),
+                          ),
+                        ),
+                      ),
+                    ],
                     _SidebarItem(
                       icon: Icons.pending_actions_rounded,
                       label: 'Pending Users',
@@ -1870,13 +1955,14 @@ class _SidebarItem extends StatefulWidget {
   final bool active;
   final VoidCallback? onTap;
   final AppTheme theme;
-
+  final int badge;
   const _SidebarItem({
     required this.icon,
     required this.label,
     required this.theme,
     this.active = false,
     this.onTap,
+    this.badge = 0,
   });
 
   @override
@@ -1955,6 +2041,28 @@ class _SidebarItemState extends State<_SidebarItem> {
                   ),
                 ),
               ],
+              // NEW: show badge count if > 0
+              if (!active && widget.badge > 0) ...[
+                const Spacer(),
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 6,
+                    vertical: 2,
+                  ),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFF6366F1),
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: Text(
+                    '${widget.badge}',
+                    style: const TextStyle(
+                      fontSize: 10,
+                      fontWeight: FontWeight.w700,
+                      color: Colors.white,
+                    ),
+                  ),
+                ),
+              ],
             ],
           ),
         ),
@@ -1976,8 +2084,8 @@ enum AppType {
 
 class _AppTile {
   final String title, subtitle, badge;
+  final String appKey; // NEW — replaces allowedRoles
   final IconData icon;
-  final List<String> allowedRoles;
   final AppType type;
   final _Palette palette;
 
@@ -1985,9 +2093,9 @@ class _AppTile {
     required this.title,
     required this.subtitle,
     required this.badge,
+    required this.appKey, // NEW
     required this.icon,
     required this.type,
     required this.palette,
-    this.allowedRoles = const [],
   });
 }

@@ -53,6 +53,17 @@ class _AdminUsersPageState extends State<AdminUsersPage> {
     }
   }
 
+  Map<int, List<String>> _userAppAccess = {};
+
+  static const _appChipInfo = {
+    'hiring': ('HR', Color(0xFF0EA5E9)),
+    'travel': ('TRAVEL', Color(0xFF10B981)),
+    'plasma': ('PLASMA', Color(0xFF16A34A)),
+    'padeye': ('CALC', Color(0xFFEC4899)),
+    'emailcontacts': ('EMAIL', Color(0xFFF59E0B)),
+    'developerdocs': ('DOCS', Color(0xFF7C6EF7)),
+    'centraladmin': ('ADMIN', Color(0xFF6366F1)),
+  };
   String _initials(String name) {
     final parts = name.trim().split(' ');
     if (parts.length >= 2) return '${parts[0][0]}${parts[1][0]}'.toUpperCase();
@@ -76,13 +87,84 @@ class _AdminUsersPageState extends State<AdminUsersPage> {
       },
     );
     if (resp.statusCode == 200) {
+      final loadedUsers = jsonDecode(resp.body) as List;
+
+      // Fetch app access for all users in parallel
+      final accessFutures = loadedUsers.map((u) async {
+        final id = u['id'] as int;
+        try {
+          final r = await http.get(
+            Uri.parse('${ApiConfig.baseUrl}/auth/admin/users/$id/app-access'),
+            headers: {
+              'Authorization': 'Bearer ${widget.jwt}',
+              'Accept': 'application/json',
+            },
+          );
+          if (r.statusCode == 200) {
+            final list = jsonDecode(r.body) as List;
+            return MapEntry(
+              id,
+              list
+                  .where((a) => a['isEnabled'] == true)
+                  .map<String>((a) => a['appKey'] as String)
+                  .toList(),
+            );
+          }
+        } catch (_) {}
+        return MapEntry(id, <String>[]);
+      });
+
+      final entries = await Future.wait(accessFutures);
+
       setState(() {
-        users = jsonDecode(resp.body);
+        users = loadedUsers;
+        _userAppAccess = Map.fromEntries(entries);
         loading = false;
       });
     } else {
       setState(() => loading = false);
     }
+  }
+
+  Widget _buildAppChips(List<String> appKeys) {
+    if (appKeys.isEmpty) {
+      return const Text(
+        'No apps assigned',
+        style: TextStyle(
+          fontSize: 10,
+          color: Color(0xFFD1D5DB),
+          fontStyle: FontStyle.italic,
+        ),
+      );
+    }
+
+    return Wrap(
+      spacing: 4,
+      runSpacing: 4,
+      children: appKeys.map((key) {
+        final info = _appChipInfo[key];
+        if (info == null) return const SizedBox.shrink();
+        final label = info.$1;
+        final color = info.$2;
+        return Container(
+          padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+          decoration: BoxDecoration(
+            color: color.withOpacity(0.10),
+            borderRadius: BorderRadius.circular(6),
+            border: Border.all(color: color.withOpacity(0.25)),
+          ),
+          child: Text(
+            label,
+            style: TextStyle(
+              fontSize: 9.5,
+              fontWeight: FontWeight.w700,
+              color: color,
+              letterSpacing: 0.4,
+            ),
+          ),
+        );
+      }).toList(),
+    );
   }
 
   Future<void> _deleteUser(int id, String name) async {
@@ -107,6 +189,305 @@ class _AdminUsersPageState extends State<AdminUsersPage> {
     } else {
       _showToast('Delete failed: ${resp.statusCode}', success: false);
     }
+  }
+
+  Future<Map<String, bool>> _loadUserAppAccess(int userId) async {
+    final allApps = {
+      'hiring': false,
+      'travel': false,
+      'plasma': false,
+      'padeye': false,
+      'emailcontacts': false,
+      'developerdocs': false,
+      'centraladmin': false, // NEW
+    };
+
+    try {
+      final resp = await http.get(
+        Uri.parse('${ApiConfig.baseUrl}/auth/admin/users/$userId/app-access'),
+        headers: {
+          'Authorization': 'Bearer ${widget.jwt}',
+          'Accept': 'application/json',
+        },
+      );
+      if (resp.statusCode == 200) {
+        final list = jsonDecode(resp.body) as List;
+        for (final item in list) {
+          final key = item['appKey'] as String;
+          if (allApps.containsKey(key)) {
+            allApps[key] = item['isEnabled'] as bool;
+          }
+        }
+      }
+    } catch (_) {}
+    return allApps;
+  }
+
+  Future<void> _updateUserAppAccess(
+    int userId,
+    Map<String, bool> appAccess,
+  ) async {
+    final enabledApps = appAccess.entries
+        .where((e) => e.value)
+        .map((e) => e.key)
+        .toList();
+
+    final resp = await http.put(
+      Uri.parse('${ApiConfig.baseUrl}/auth/admin/users/$userId/app-access'),
+      headers: {
+        'Authorization': 'Bearer ${widget.jwt}',
+        'Content-Type': 'application/json',
+      },
+      body: jsonEncode({'enabledApps': enabledApps}),
+    );
+
+    if (resp.statusCode == 200) {
+      _showToast('App access updated', success: true);
+    } else {
+      _showToast('Failed to update app access', success: false);
+    }
+  }
+
+  void _openAppAccessDialog(Map user) async {
+    final userId = user['id'] as int;
+    final name = user['fullName'] ?? '';
+
+    // Show loading indicator while fetching
+    showDialog(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => const Center(
+        child: CircularProgressIndicator(color: Color(0xFF6366F1)),
+      ),
+    );
+
+    final appAccess = await _loadUserAppAccess(userId);
+    if (!mounted) return;
+    if (mounted) Navigator.of(context, rootNavigator: true).pop();
+
+    const appLabels = {
+      'hiring': ('Hiring App', Icons.work_rounded, Color(0xFF0EA5E9)),
+      'travel': ('Travel App', Icons.flight_rounded, Color(0xFF10B981)),
+      'plasma': ('Plasma', Icons.calendar_month_rounded, Color(0xFF16A34A)),
+      'padeye': ('Calculations', Icons.calculate_rounded, Color(0xFFEC4899)),
+      'emailcontacts': (
+        'Email Extraction',
+        Icons.mark_email_read_rounded,
+        Color(0xFFF59E0B),
+      ),
+      'developerdocs': (
+        'Developer Docs',
+        Icons.description_rounded,
+        Color(0xFF7C6EF7),
+      ),
+      'centraladmin': (
+        'Admin Panel',
+        Icons.admin_panel_settings_rounded,
+        Color(0xFF6366F1),
+      ), // ✅ ADD
+    };
+
+    showDialog(
+      context: context,
+      builder: (_) => StatefulBuilder(
+        builder: (ctx, setDialogState) => Dialog(
+          backgroundColor: Colors.white,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(20),
+          ),
+          child: Container(
+            width: 420,
+            padding: const EdgeInsets.all(24),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                // Header
+                Row(
+                  children: [
+                    Container(
+                      width: 42,
+                      height: 42,
+                      decoration: BoxDecoration(
+                        gradient: const LinearGradient(
+                          colors: [Color(0xFF6366F1), Color(0xFF8B5CF6)],
+                        ),
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      child: const Icon(
+                        Icons.apps_rounded,
+                        color: Colors.white,
+                        size: 20,
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          const Text(
+                            'App Access',
+                            style: TextStyle(
+                              fontWeight: FontWeight.w700,
+                              fontSize: 16,
+                              color: Color(0xFF111827),
+                            ),
+                          ),
+                          Text(
+                            name,
+                            style: const TextStyle(
+                              fontSize: 12,
+                              color: Color(0xFF9CA3AF),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    GestureDetector(
+                      onTap: () => Navigator.pop(ctx),
+                      child: const Icon(
+                        Icons.close_rounded,
+                        color: Color(0xFF9CA3AF),
+                        size: 20,
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 16),
+
+                // Checkboxes
+                Container(
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFF8F9FC),
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: const Color(0xFFEEF0F6)),
+                  ),
+                  child: Column(
+                    children: appAccess.entries.map((entry) {
+                      final info = appLabels[entry.key]!;
+                      final isLast = entry.key == appAccess.keys.last;
+                      return Column(
+                        children: [
+                          CheckboxListTile(
+                            value: entry.value,
+                            onChanged: (v) =>
+                                setDialogState(() => appAccess[entry.key] = v!),
+                            title: Row(
+                              children: [
+                                Container(
+                                  width: 28,
+                                  height: 28,
+                                  decoration: BoxDecoration(
+                                    color: info.$3.withOpacity(0.12),
+                                    borderRadius: BorderRadius.circular(8),
+                                    border: Border.all(
+                                      color: info.$3.withOpacity(0.25),
+                                    ),
+                                  ),
+                                  child: Icon(
+                                    info.$2,
+                                    size: 14,
+                                    color: info.$3,
+                                  ),
+                                ),
+                                const SizedBox(width: 10),
+                                Text(
+                                  info.$1,
+                                  style: const TextStyle(
+                                    fontSize: 14,
+                                    fontWeight: FontWeight.w500,
+                                    color: Color(0xFF111827),
+                                  ),
+                                ),
+                              ],
+                            ),
+                            controlAffinity: ListTileControlAffinity.leading,
+                            activeColor: info.$3,
+                            contentPadding: const EdgeInsets.symmetric(
+                              horizontal: 8,
+                            ),
+                            dense: true,
+                          ),
+                          if (!isLast)
+                            const Divider(
+                              height: 1,
+                              indent: 12,
+                              color: Color(0xFFEEF0F6),
+                            ),
+                        ],
+                      );
+                    }).toList(),
+                  ),
+                ),
+                const SizedBox(height: 20),
+
+                // Buttons
+                Row(
+                  children: [
+                    Expanded(
+                      child: GestureDetector(
+                        onTap: () => Navigator.pop(ctx),
+                        child: Container(
+                          height: 44,
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFF3F4F6),
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                          child: const Center(
+                            child: Text(
+                              'Cancel',
+                              style: TextStyle(
+                                fontWeight: FontWeight.w600,
+                                color: Color(0xFF6B7280),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      flex: 2,
+                      child: GestureDetector(
+                        onTap: () async {
+                          Navigator.pop(ctx);
+                          await _updateUserAppAccess(userId, appAccess);
+                        },
+                        child: Container(
+                          height: 44,
+                          decoration: BoxDecoration(
+                            gradient: const LinearGradient(
+                              colors: [Color(0xFF6366F1), Color(0xFF8B5CF6)],
+                            ),
+                            borderRadius: BorderRadius.circular(10),
+                            boxShadow: [
+                              BoxShadow(
+                                color: const Color(0xFF6366F1).withOpacity(0.3),
+                                blurRadius: 8,
+                                offset: const Offset(0, 3),
+                              ),
+                            ],
+                          ),
+                          child: const Center(
+                            child: Text(
+                              'Save Access',
+                              style: TextStyle(
+                                fontWeight: FontWeight.w600,
+                                color: Colors.white,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
   }
 
   Future<void> _toggleStatus(int id, bool isApproved) async {
@@ -731,6 +1112,10 @@ class _AdminUsersPageState extends State<AdminUsersPage> {
                                               color: Color(0xFF9CA3AF),
                                             ),
                                           ),
+                                          const SizedBox(height: 5),
+                                          _buildAppChips(
+                                            _userAppAccess[u['id']] ?? [],
+                                          ),
                                         ],
                                       ),
                                     ),
@@ -793,7 +1178,16 @@ class _AdminUsersPageState extends State<AdminUsersPage> {
                                         ),
                                       ),
                                     ),
+
                                     const SizedBox(width: 8),
+                                    // App Access — NEW
+                                    _IconBtn(
+                                      icon: Icons.apps_rounded,
+                                      color: const Color(0xFF8B5CF6),
+                                      bg: const Color(0xFFF5F3FF),
+                                      onTap: () => _openAppAccessDialog(u),
+                                    ),
+                                    const SizedBox(width: 6),
 
                                     // Edit
                                     _IconBtn(

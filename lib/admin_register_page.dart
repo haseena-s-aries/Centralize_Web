@@ -85,6 +85,15 @@ class _AdminRegisterPageState extends State<AdminRegisterPage> {
     }
   }
 
+  final Map<String, bool> _appAccess = {
+    'hiring': false,
+    'travel': false,
+    'plasma': false,
+    'padeye': false,
+    'emailcontacts': false,
+    'developerdocs': false,
+    'centraladmin': false, // NEW — tick this to give admin panel access
+  };
   @override
   void dispose() {
     _fullNameController.dispose();
@@ -104,9 +113,13 @@ class _AdminRegisterPageState extends State<AdminRegisterPage> {
       'username': _usernameController.text.trim(),
       'password': _passwordController.text,
       'confirmPassword': _confirmPasswordController.text,
-      'role': selectedRole,
       'employeeId': _employeeIdController.text.trim(),
-      'department': _fieldNameController.text.trim(),
+      'fieldName': _fieldNameController.text.trim(),
+      // NEW: send list of enabled app keys instead of role
+      'enabledApps': _appAccess.entries
+          .where((e) => e.value)
+          .map((e) => e.key)
+          .toList(),
     };
 
     setState(() => _isLoading = true);
@@ -277,6 +290,7 @@ class _AdminRegisterPageState extends State<AdminRegisterPage> {
                 const SizedBox(height: 20),
 
                 // Section: Employment
+                // Section: Employment
                 _SectionLabel(label: 'Employment Details'),
                 const SizedBox(height: 12),
                 _buildCard([
@@ -289,17 +303,16 @@ class _AdminRegisterPageState extends State<AdminRegisterPage> {
                     controller: _fieldNameController,
                     label: 'Department',
                     icon: Icons.business_rounded,
+                    isLast: true, // ADD isLast: true here now
                   ),
-                  // Role picker
-                  _RolePicker(
-                    roles: roles,
-                    selected: selectedRole,
-                    roleColor: _roleColor,
-                    onChanged: (v) => setState(() => selectedRole = v),
-                  ),
+                  // REMOVE _RolePicker(...) — replaced below
                 ]),
 
                 const SizedBox(height: 20),
+
+                _SectionLabel(label: 'App Access'),
+                const SizedBox(height: 12),
+                _buildAppAccessSection(),
 
                 // Section: Security
                 _SectionLabel(label: 'Security'),
@@ -422,6 +435,125 @@ class _AdminRegisterPageState extends State<AdminRegisterPage> {
     );
   }
 
+  Widget _buildAppAccessSection() {
+    final appLabels = {
+      'hiring': ('Hiring App', Icons.work_rounded, const Color(0xFF0EA5E9)),
+      'travel': ('Travel App', Icons.flight_rounded, const Color(0xFF10B981)),
+      'plasma': (
+        'Plasma',
+        Icons.calendar_month_rounded,
+        const Color(0xFF16A34A),
+      ),
+      'padeye': (
+        'Calculations',
+        Icons.calculate_rounded,
+        const Color(0xFFEC4899),
+      ),
+      'emailcontacts': (
+        'Email Extraction',
+        Icons.mark_email_read_rounded,
+        const Color(0xFFF59E0B),
+      ),
+      'developerdocs': (
+        'Developer Docs',
+        Icons.description_rounded,
+        const Color(0xFF7C6EF7),
+      ),
+      'centraladmin': (
+        'Admin Panel',
+        Icons.admin_panel_settings_rounded,
+        const Color(0xFF6366F1),
+      ), // NEW
+    };
+
+    return Container(
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: const Color(0xFFEEF0F6)),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withOpacity(0.04),
+            blurRadius: 8,
+            offset: const Offset(0, 2),
+          ),
+        ],
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 14, 16, 8),
+            child: Text(
+              'Select which apps this user can access',
+              style: TextStyle(
+                fontSize: 12,
+                color: const Color(0xFF9CA3AF),
+                fontWeight: FontWeight.w500,
+              ),
+            ),
+          ),
+          const Divider(height: 1, color: Color(0xFFF3F4F6)),
+          ..._appAccess.entries.map((entry) {
+            final info = appLabels[entry.key]!;
+            final isLast = entry.key == _appAccess.keys.last;
+            return Column(
+              children: [
+                Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 2,
+                  ),
+                  child: CheckboxListTile(
+                    value: entry.value,
+                    onChanged: (v) =>
+                        setState(() => _appAccess[entry.key] = v!),
+                    title: Row(
+                      children: [
+                        Container(
+                          width: 28,
+                          height: 28,
+                          decoration: BoxDecoration(
+                            color: info.$3.withOpacity(0.12),
+                            borderRadius: BorderRadius.circular(8),
+                            border: Border.all(
+                              color: info.$3.withOpacity(0.25),
+                            ),
+                          ),
+                          child: Icon(info.$2, size: 14, color: info.$3),
+                        ),
+                        const SizedBox(width: 10),
+                        Text(
+                          info.$1,
+                          style: const TextStyle(
+                            fontSize: 14,
+                            fontWeight: FontWeight.w500,
+                            color: Color(0xFF111827),
+                          ),
+                        ),
+                      ],
+                    ),
+                    controlAffinity: ListTileControlAffinity.leading,
+                    activeColor: info.$3,
+                    contentPadding: const EdgeInsets.symmetric(horizontal: 6),
+                    dense: true,
+                  ),
+                ),
+                if (!isLast)
+                  const Divider(
+                    height: 1,
+                    indent: 16,
+                    color: Color(0xFFF3F4F6),
+                  ),
+              ],
+            );
+          }),
+          const SizedBox(height: 6),
+        ],
+      ),
+    );
+  }
+
   Widget _buildCard(List<Widget> children) {
     return Container(
       decoration: BoxDecoration(
@@ -528,84 +660,6 @@ class _Field extends StatelessWidget {
         if (!isLast)
           const Divider(height: 1, indent: 60, color: Color(0xFFF3F4F6)),
       ],
-    );
-  }
-}
-
-// ── Role picker ───────────────────────────────────────────────────────────────
-class _RolePicker extends StatelessWidget {
-  final List<String> roles;
-  final String selected;
-  final Color Function(String) roleColor;
-  final ValueChanged<String> onChanged;
-
-  const _RolePicker({
-    required this.roles,
-    required this.selected,
-    required this.roleColor,
-    required this.onChanged,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-      child: Row(
-        children: [
-          Container(
-            width: 32,
-            height: 32,
-            decoration: BoxDecoration(
-              color: roleColor(selected).withOpacity(0.12),
-              borderRadius: BorderRadius.circular(8),
-            ),
-            child: Icon(
-              Icons.shield_rounded,
-              size: 16,
-              color: roleColor(selected),
-            ),
-          ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: DropdownButtonHideUnderline(
-              child: DropdownButton<String>(
-                value: selected,
-                isExpanded: true,
-                icon: const Icon(
-                  Icons.keyboard_arrow_down_rounded,
-                  color: Color(0xFF9CA3AF),
-                  size: 20,
-                ),
-                style: const TextStyle(
-                  fontSize: 14,
-                  fontWeight: FontWeight.w500,
-                  color: Color(0xFF111827),
-                ),
-                items: roles.map((r) {
-                  return DropdownMenuItem(
-                    value: r,
-                    child: Row(
-                      children: [
-                        Container(
-                          width: 8,
-                          height: 8,
-                          decoration: BoxDecoration(
-                            color: roleColor(r),
-                            shape: BoxShape.circle,
-                          ),
-                        ),
-                        const SizedBox(width: 10),
-                        Text(r),
-                      ],
-                    ),
-                  );
-                }).toList(),
-                onChanged: (v) => onChanged(v!),
-              ),
-            ),
-          ),
-        ],
-      ),
     );
   }
 }

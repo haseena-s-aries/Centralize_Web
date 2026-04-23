@@ -18,7 +18,7 @@ class _PendingUsersPageState extends State<PendingUsersPage> {
   String? _error;
   final Map<int, String> _selectedRoles = {};
   final Map<int, bool> _processing = {};
-
+  final Map<int, Map<String, bool>> _appAccess = {};
   final List<String> roles = [
     'User',
     'Manager',
@@ -92,6 +92,7 @@ class _PendingUsersPageState extends State<PendingUsersPage> {
       _loading = true;
       _error = null;
     });
+
     try {
       final resp = await http.get(
         Uri.parse('${ApiConfig.baseUrl}/auth/pending-users'),
@@ -100,9 +101,33 @@ class _PendingUsersPageState extends State<PendingUsersPage> {
           'Accept': 'application/json',
         },
       );
+
       if (resp.statusCode == 200) {
+        final users = json.decode(resp.body) as List<dynamic>;
+
+        // ✅ NOW populate _appAccess after we actually have the users
+        final newAppAccess = <int, Map<String, bool>>{};
+        for (final u in users) {
+          final userId = u['id'] as int;
+          final requestedApps = (u['requestedApps'] as String? ?? '');
+          final requested = requestedApps.isEmpty
+              ? <String>[]
+              : requestedApps.split(',').map((s) => s.trim()).toList();
+
+          newAppAccess[userId] = {
+            'hiring': requested.contains('hiring'),
+            'travel': requested.contains('travel'),
+            'plasma': requested.contains('plasma'),
+            'padeye': requested.contains('padeye'),
+            'emailcontacts': requested.contains('emailcontacts'),
+            'developerdocs': requested.contains('developerdocs'),
+          };
+        }
+
         setState(() {
-          _pendingUsers = json.decode(resp.body);
+          _pendingUsers = users;
+          _appAccess.clear();
+          _appAccess.addAll(newAppAccess);
           _loading = false;
         });
       } else {
@@ -119,8 +144,25 @@ class _PendingUsersPageState extends State<PendingUsersPage> {
     }
   }
 
-  Future<void> _approveUser(int id, String role) async {
+  Map<String, bool> _defaultAppAccess() => {
+    'hiring': false,
+    'travel': false,
+    'plasma': false,
+    'padeye': false,
+    'emailcontacts': false,
+    'developerdocs': false,
+    'centraladmin': false, // NEW
+  };
+
+  Future<void> _approveUser(int id) async {
     setState(() => _processing[id] = true);
+
+    final apps = _appAccess[id] ?? {};
+    final enabledApps = apps.entries
+        .where((e) => e.value)
+        .map((e) => e.key)
+        .toList();
+
     final resp = await http.post(
       Uri.parse('${ApiConfig.baseUrl}/auth/users/$id/approve'),
       headers: {
@@ -128,7 +170,7 @@ class _PendingUsersPageState extends State<PendingUsersPage> {
         'Accept': 'application/json',
         'Content-Type': 'application/json',
       },
-      body: jsonEncode({'role': role}),
+      body: jsonEncode({'enabledApps': enabledApps}),
     );
     setState(() => _processing.remove(id));
     if (resp.statusCode == 200) {
@@ -295,6 +337,100 @@ class _PendingUsersPageState extends State<PendingUsersPage> {
     return result ?? false;
   }
 
+  static const _appLabels = {
+    'hiring': ('Hiring App', Icons.work_rounded, Color(0xFF0EA5E9)),
+    'travel': ('Travel App', Icons.flight_rounded, Color(0xFF10B981)),
+    'plasma': ('Plasma', Icons.calendar_month_rounded, Color(0xFF16A34A)),
+    'padeye': ('Calculations', Icons.calculate_rounded, Color(0xFFEC4899)),
+    'emailcontacts': (
+      'Email Extraction',
+      Icons.mark_email_read_rounded,
+      Color(0xFFF59E0B),
+    ),
+    'developerdocs': (
+      'Developer Docs',
+      Icons.description_rounded,
+      Color(0xFF7C6EF7),
+    ),
+  };
+
+  Widget _buildAppAccessTiles(int userId, Map<String, bool> userApps) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const Padding(
+          padding: EdgeInsets.only(bottom: 8),
+          child: Text(
+            'APP ACCESS',
+            style: TextStyle(
+              fontSize: 11,
+              fontWeight: FontWeight.w700,
+              color: Color(0xFF9CA3AF),
+              letterSpacing: 1.0,
+            ),
+          ),
+        ),
+        Container(
+          decoration: BoxDecoration(
+            color: const Color(0xFFF8F9FC),
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(color: const Color(0xFFEEF0F6)),
+          ),
+          child: Column(
+            children: userApps.entries.map((entry) {
+              final info = _appLabels[entry.key]!;
+              final isLast = entry.key == userApps.keys.last;
+              return Column(
+                children: [
+                  CheckboxListTile(
+                    value: entry.value,
+                    onChanged: (v) =>
+                        setState(() => _appAccess[userId]![entry.key] = v!),
+                    title: Row(
+                      children: [
+                        Container(
+                          width: 26,
+                          height: 26,
+                          decoration: BoxDecoration(
+                            color: info.$3.withOpacity(0.12),
+                            borderRadius: BorderRadius.circular(7),
+                            border: Border.all(
+                              color: info.$3.withOpacity(0.25),
+                            ),
+                          ),
+                          child: Icon(info.$2, size: 13, color: info.$3),
+                        ),
+                        const SizedBox(width: 9),
+                        Text(
+                          info.$1,
+                          style: const TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w500,
+                            color: Color(0xFF111827),
+                          ),
+                        ),
+                      ],
+                    ),
+                    controlAffinity: ListTileControlAffinity.leading,
+                    activeColor: info.$3,
+                    contentPadding: const EdgeInsets.symmetric(horizontal: 8),
+                    dense: true,
+                  ),
+                  if (!isLast)
+                    const Divider(
+                      height: 1,
+                      indent: 12,
+                      color: Color(0xFFEEF0F6),
+                    ),
+                ],
+              );
+            }).toList(),
+          ),
+        ),
+      ],
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -402,10 +538,11 @@ class _PendingUsersPageState extends State<PendingUsersPage> {
                             .toString();
                         final isProcessing = _processing[userId] == true;
 
-                        _selectedRoles.putIfAbsent(userId, () => requestedRole);
-                        final selectedRole = _selectedRoles[userId]!;
-                        final color = _roleColor(selectedRole);
-
+                        _appAccess.putIfAbsent(
+                          userId,
+                          () => _defaultAppAccess(),
+                        );
+                        final userApps = _appAccess[userId]!;
                         return Container(
                           margin: const EdgeInsets.only(bottom: 12),
                           decoration: BoxDecoration(
@@ -501,95 +638,7 @@ class _PendingUsersPageState extends State<PendingUsersPage> {
                                 const SizedBox(height: 14),
 
                                 // ── Role assignment ──────────────────────────
-                                Row(
-                                  children: [
-                                    Container(
-                                      width: 28,
-                                      height: 28,
-                                      decoration: BoxDecoration(
-                                        color: color.withOpacity(0.12),
-                                        borderRadius: BorderRadius.circular(7),
-                                      ),
-                                      child: Icon(
-                                        Icons.shield_rounded,
-                                        size: 15,
-                                        color: color,
-                                      ),
-                                    ),
-                                    const SizedBox(width: 10),
-                                    const Text(
-                                      'Assign Role',
-                                      style: TextStyle(
-                                        fontSize: 13,
-                                        fontWeight: FontWeight.w600,
-                                        color: Color(0xFF374151),
-                                      ),
-                                    ),
-                                    const Spacer(),
-                                    Container(
-                                      padding: const EdgeInsets.symmetric(
-                                        horizontal: 12,
-                                        vertical: 6,
-                                      ),
-                                      decoration: BoxDecoration(
-                                        color: const Color(0xFFF8F9FC),
-                                        borderRadius: BorderRadius.circular(10),
-                                        border: Border.all(
-                                          color: const Color(0xFFEEF0F6),
-                                        ),
-                                      ),
-                                      child: DropdownButtonHideUnderline(
-                                        child: DropdownButton<String>(
-                                          value: selectedRole,
-                                          isDense: true,
-                                          icon: const Icon(
-                                            Icons.keyboard_arrow_down_rounded,
-                                            color: Color(0xFF9CA3AF),
-                                            size: 18,
-                                          ),
-                                          style: const TextStyle(
-                                            fontSize: 13,
-                                            fontWeight: FontWeight.w600,
-                                            color: Color(0xFF111827),
-                                          ),
-                                          items: roles
-                                              .map(
-                                                (r) => DropdownMenuItem(
-                                                  value: r,
-                                                  child: Row(
-                                                    mainAxisSize:
-                                                        MainAxisSize.min,
-                                                    children: [
-                                                      Container(
-                                                        width: 7,
-                                                        height: 7,
-                                                        decoration:
-                                                            BoxDecoration(
-                                                              color: _roleColor(
-                                                                r,
-                                                              ),
-                                                              shape: BoxShape
-                                                                  .circle,
-                                                            ),
-                                                      ),
-                                                      const SizedBox(width: 8),
-                                                      Text(r),
-                                                    ],
-                                                  ),
-                                                ),
-                                              )
-                                              .toList(),
-                                          onChanged: (v) {
-                                            if (v == null) return;
-                                            setState(
-                                              () => _selectedRoles[userId] = v,
-                                            );
-                                          },
-                                        ),
-                                      ),
-                                    ),
-                                  ],
-                                ),
+                                _buildAppAccessTiles(userId, userApps),
 
                                 const SizedBox(height: 16),
 
@@ -645,8 +694,7 @@ class _PendingUsersPageState extends State<PendingUsersPage> {
                                             ? null
                                             : () => _approveUser(
                                                 userId,
-                                                selectedRole,
-                                              ),
+                                              ), // UPDATED — no role argument
                                         child: AnimatedContainer(
                                           duration: const Duration(
                                             milliseconds: 150,

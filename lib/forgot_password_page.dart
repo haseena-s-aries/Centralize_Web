@@ -8,8 +8,12 @@ import 'package:http/http.dart' as http;
 
 class ForgotFlowPage extends StatefulWidget {
   final String? prefilledEmail;
-  const ForgotFlowPage({super.key, this.prefilledEmail});
-
+  const ForgotFlowPage({
+    super.key,
+    this.prefilledEmail,
+    this.isNewEmployee = false,
+  });
+  final bool isNewEmployee;
   @override
   State<ForgotFlowPage> createState() => _ForgotFlowPageState();
 }
@@ -67,6 +71,315 @@ class _ForgotFlowPageState extends State<ForgotFlowPage>
     _newCtrl.dispose();
     _confirmCtrl.dispose();
     super.dispose();
+  }
+
+  void _showAppAccessRequestDialog(String email) {
+    final Map<String, bool> appAccess = {
+      'hiring': false,
+      'travel': false,
+      'plasma': false,
+      'padeye': false,
+      'emailcontacts': false,
+      'developerdocs': false,
+    };
+
+    const appLabels = {
+      'hiring': ('Hiring App', Icons.work_rounded, Color(0xFF0EA5E9)),
+      'travel': ('Travel App', Icons.flight_rounded, Color(0xFF10B981)),
+      'plasma': ('Plasma', Icons.calendar_month_rounded, Color(0xFF16A34A)),
+      'padeye': ('Calculations', Icons.calculate_rounded, Color(0xFFEC4899)),
+      'emailcontacts': (
+        'Email Extraction',
+        Icons.mark_email_read_rounded,
+        Color(0xFFF59E0B),
+      ),
+      'developerdocs': (
+        'Developer Docs',
+        Icons.description_rounded,
+        Color(0xFF7C6EF7),
+      ),
+    };
+
+    showDialog(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => StatefulBuilder(
+        builder: (ctx, setDialogState) => Dialog(
+          backgroundColor: Colors.transparent,
+          child: Container(
+            width: 460,
+            constraints: const BoxConstraints(maxHeight: 600),
+            padding: const EdgeInsets.all(28),
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(20),
+              boxShadow: [
+                BoxShadow(
+                  color: Colors.black.withOpacity(0.15),
+                  blurRadius: 40,
+                  offset: const Offset(0, 16),
+                ),
+              ],
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                // Header
+                Row(
+                  children: [
+                    Container(
+                      width: 42,
+                      height: 42,
+                      decoration: BoxDecoration(
+                        gradient: const LinearGradient(
+                          colors: [Color(0xFF6366F1), Color(0xFF8B5CF6)],
+                        ),
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      child: const Icon(
+                        Icons.apps_rounded,
+                        color: Colors.white,
+                        size: 20,
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    const Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'Request App Access',
+                          style: TextStyle(
+                            fontSize: 16,
+                            fontWeight: FontWeight.w700,
+                            color: Color(0xFF111827),
+                          ),
+                        ),
+                        Text(
+                          'Select the apps you need',
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: Color(0xFF9CA3AF),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                // Info box
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 14,
+                    vertical: 10,
+                  ),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFF6366F1).withOpacity(0.07),
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(
+                      color: const Color(0xFF6366F1).withOpacity(0.2),
+                    ),
+                  ),
+                  child: const Row(
+                    children: [
+                      Icon(
+                        Icons.info_outline_rounded,
+                        size: 15,
+                        color: Color(0xFF6366F1),
+                      ),
+                      SizedBox(width: 10),
+                      Expanded(
+                        child: Text(
+                          'Your request will be reviewed by an admin. You can only access apps once approved.',
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: Color(0xFF4B5563),
+                            height: 1.45,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 16),
+                // Checkboxes
+                Container(
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFF8F9FC),
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: const Color(0xFFEEF0F6)),
+                  ),
+                  child: Column(
+                    children: appAccess.entries.map((entry) {
+                      final info = appLabels[entry.key]!;
+                      final isLast = entry.key == appAccess.keys.last;
+                      return Column(
+                        children: [
+                          CheckboxListTile(
+                            value: entry.value,
+                            onChanged: (v) =>
+                                setDialogState(() => appAccess[entry.key] = v!),
+                            title: Row(
+                              children: [
+                                Container(
+                                  width: 26,
+                                  height: 26,
+                                  decoration: BoxDecoration(
+                                    color: info.$3.withOpacity(0.12),
+                                    borderRadius: BorderRadius.circular(7),
+                                    border: Border.all(
+                                      color: info.$3.withOpacity(0.25),
+                                    ),
+                                  ),
+                                  child: Icon(
+                                    info.$2,
+                                    size: 13,
+                                    color: info.$3,
+                                  ),
+                                ),
+                                const SizedBox(width: 9),
+                                Text(
+                                  info.$1,
+                                  style: const TextStyle(
+                                    fontSize: 13,
+                                    fontWeight: FontWeight.w500,
+                                    color: Color(0xFF111827),
+                                  ),
+                                ),
+                              ],
+                            ),
+                            controlAffinity: ListTileControlAffinity.leading,
+                            activeColor: info.$3,
+                            contentPadding: const EdgeInsets.symmetric(
+                              horizontal: 8,
+                            ),
+                            dense: true,
+                          ),
+                          if (!isLast)
+                            const Divider(
+                              height: 1,
+                              indent: 12,
+                              color: Color(0xFFEEF0F6),
+                            ),
+                        ],
+                      );
+                    }).toList(),
+                  ),
+                ),
+                const SizedBox(height: 20),
+                // Buttons
+                Row(
+                  children: [
+                    // Skip
+                    Expanded(
+                      child: GestureDetector(
+                        onTap: () {
+                          Navigator.pop(ctx);
+                          _showSuccessAndGoToLogin();
+                        },
+                        child: Container(
+                          height: 46,
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFF3F4F6),
+                            borderRadius: BorderRadius.circular(11),
+                          ),
+                          child: const Center(
+                            child: Text(
+                              'Skip',
+                              style: TextStyle(
+                                fontWeight: FontWeight.w600,
+                                color: Color(0xFF6B7280),
+                                fontSize: 13.5,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    // Submit
+                    Expanded(
+                      flex: 2,
+                      child: GestureDetector(
+                        onTap: () async {
+                          Navigator.pop(ctx);
+                          await _submitAppRequest(email, appAccess);
+                        },
+                        child: Container(
+                          height: 46,
+                          decoration: BoxDecoration(
+                            gradient: const LinearGradient(
+                              colors: [Color(0xFF6366F1), Color(0xFF8B5CF6)],
+                            ),
+                            borderRadius: BorderRadius.circular(11),
+                            boxShadow: [
+                              BoxShadow(
+                                color: const Color(
+                                  0xFF6366F1,
+                                ).withOpacity(0.35),
+                                blurRadius: 10,
+                                offset: const Offset(0, 4),
+                              ),
+                            ],
+                          ),
+                          child: const Center(
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(
+                                  Icons.send_rounded,
+                                  color: Colors.white,
+                                  size: 15,
+                                ),
+                                SizedBox(width: 8),
+                                Text(
+                                  'Submit Request',
+                                  style: TextStyle(
+                                    color: Colors.white,
+                                    fontWeight: FontWeight.w700,
+                                    fontSize: 13.5,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _submitAppRequest(
+    String email,
+    Map<String, bool> appAccess,
+  ) async {
+    final enabledApps = appAccess.entries
+        .where((e) => e.value)
+        .map((e) => e.key)
+        .toList();
+
+    try {
+      await http.post(
+        Uri.parse('${ApiConfig.baseUrl}/auth/request-apps'),
+        headers: const {'Content-Type': 'application/json'},
+        body: json.encode({'email': email, 'requestedApps': enabledApps}),
+      );
+    } catch (_) {}
+
+    // Always navigate to login regardless of result
+    _showSuccessAndGoToLogin();
+  }
+
+  void _showSuccessAndGoToLogin() {
+    // Navigate back to login — replace with however your app goes to login
+    Navigator.of(context).popUntil((route) => route.isFirst);
   }
 
   // ── Helpers: Glass Dialog ──────────────────────────────────────────────
@@ -313,10 +626,11 @@ class _ForgotFlowPageState extends State<ForgotFlowPage>
         });
         await _showGlassMessage(
           title: 'Success',
-          message: 'Password updated successfully. You can now log in.',
+          message: 'Password updated successfully.',
           success: true,
         );
-        if (mounted) Navigator.pop(context); // go back to login
+        // NEW: show app access request dialog instead of popping directly
+        if (mounted) _showAppAccessRequestDialog(_email);
       } else {
         String msg = 'Failed: ${resp.statusCode}';
         try {
