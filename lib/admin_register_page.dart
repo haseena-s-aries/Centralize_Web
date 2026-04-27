@@ -26,7 +26,7 @@ class _AdminRegisterPageState extends State<AdminRegisterPage> {
   bool _showPassword = false;
   bool _showConfirmPassword = false;
   bool _isLoading = false;
-
+  // String selectedRole = (user['isAdmin'] == true) ? 'Admin' : 'User';
   final List<String> roles = [
     "User",
     "Manager",
@@ -45,7 +45,6 @@ class _AdminRegisterPageState extends State<AdminRegisterPage> {
     "CommercialPerson",
     "DCC",
   ];
-  String selectedRole = "User";
 
   // Role accent colors
   Color _roleColor(String role) {

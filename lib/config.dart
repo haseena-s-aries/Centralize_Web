@@ -1,8 +1,6 @@
 // lib/config.dart
 import 'dart:convert';
 
-// const String authBaseUrl = 'https://localhost:7069';
-
 Map<String, dynamic> decodeJwtPayload(String token) {
   final parts = token.split('.');
   if (parts.length != 3) {
@@ -14,14 +12,24 @@ Map<String, dynamic> decodeJwtPayload(String token) {
   return json.decode(decoded) as Map<String, dynamic>;
 }
 
-String extractRoleFromJwt(String token) {
+// ── NEW: replaces extractRoleFromJwt ──
+List<String> extractEnabledApps(String token) {
   final payload = decodeJwtPayload(token);
+  final raw = payload['enabled_apps'];
+  if (raw is List) return raw.cast<String>();
+  if (raw is String) {
+    // Backend sends comma-separated: "hiring,travel,plasma"
+    if (raw.isEmpty) return [];
+    return raw.split(',').map((s) => s.trim()).toList();
+  }
+  return [];
+}
 
-  // backend sets "role" in claims
-  final role =
-      payload['role'] ??
-      payload['Role'] ??
-      payload['http://schemas.microsoft.com/ws/2008/06/identity/claims/role'];
-
-  return (role ?? '').toString();
+// ── NEW: check if user is admin in centralized app ──
+bool extractIsAdmin(String token) {
+  final payload = decodeJwtPayload(token);
+  final val = payload['is_admin'];
+  if (val is bool) return val;
+  if (val is String) return val.toLowerCase() == 'true';
+  return false;
 }

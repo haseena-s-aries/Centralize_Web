@@ -105,9 +105,9 @@ class _PendingUsersPageState extends State<PendingUsersPage> {
       if (resp.statusCode == 200) {
         final users = json.decode(resp.body) as List<dynamic>;
 
-        // ✅ NOW populate _appAccess after we actually have the users
         final newAppAccess = <int, Map<String, bool>>{};
         for (final u in users) {
+          // ← change _pendingUsers to users
           final userId = u['id'] as int;
           final requestedApps = (u['requestedApps'] as String? ?? '');
           final requested = requestedApps.isEmpty
@@ -151,7 +151,6 @@ class _PendingUsersPageState extends State<PendingUsersPage> {
     'padeye': false,
     'emailcontacts': false,
     'developerdocs': false,
-    'centraladmin': false, // NEW
   };
 
   Future<void> _approveUser(int id) async {

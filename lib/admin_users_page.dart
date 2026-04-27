@@ -22,32 +22,8 @@ class _AdminUsersPageState extends State<AdminUsersPage> {
     switch (role) {
       case 'Admin':
         return const Color(0xFF6366F1);
-      case 'Manager':
-        return const Color(0xFF0EA5E9);
-      case 'HR':
-        return const Color(0xFFEC4899);
-      case 'Approver':
+      case 'User':
         return const Color(0xFF10B981);
-      case 'Traveladmin':
-        return const Color(0xFF14B8A6);
-      case 'SeniorManager':
-        return const Color(0xFF8B5CF6);
-      case 'IT Team':
-        return const Color(0xFFF59E0B);
-      case 'Analysis Team':
-        return const Color(0xFF8B5CF6);
-      case 'Analysis User':
-        return const Color(0xFF7C3AED);
-      case 'Piping Team':
-        return const Color(0xFF0891B2);
-      case 'Piping User':
-        return const Color(0xFF06B6D4);
-      case 'MarketingPerson':
-        return const Color.fromARGB(255, 53, 63, 65);
-      case 'CommercialPerson':
-        return const Color.fromARGB(255, 42, 96, 105);
-      case 'DCC':
-        return const Color.fromARGB(255, 0, 150, 177);
       default:
         return const Color(0xFF6B7280);
     }
@@ -509,12 +485,15 @@ class _AdminUsersPageState extends State<AdminUsersPage> {
 
   Future<void> _updateUser(int id, String fullName, String role) async {
     final resp = await http.put(
-      Uri.parse('${ApiConfig.baseUrl}/auth/admin/users/$id'), // ✅ fixed
+      Uri.parse('${ApiConfig.baseUrl}/auth/admin/users/$id'),
       headers: {
         'Authorization': 'Bearer ${widget.jwt}',
         'Content-Type': 'application/json',
       },
-      body: jsonEncode({'fullName': fullName, 'role': role}),
+      body: jsonEncode({
+        'fullName': fullName,
+        'isAdmin': role == 'Admin', // ← convert to bool
+      }),
     );
     if (resp.statusCode == 200) {
       _showToast('User updated', success: true);
@@ -526,26 +505,9 @@ class _AdminUsersPageState extends State<AdminUsersPage> {
 
   void _openEditDialog(Map user) {
     final nameCtrl = TextEditingController(text: user['fullName']);
-    String selectedRole = user['role'];
+    String selectedRole = (user['isAdmin'] == true) ? 'Admin' : 'User';
 
-    final roles = [
-      'User',
-      'Manager',
-      'Admin',
-      'HR',
-      'Approver',
-      'SeniorManager',
-      'Traveladmin',
-      'IT Team',
-      'Analysis Team',
-      'Analysis User',
-      'Piping Team',
-      'Piping User',
-      'MarketingPerson',
-      'CommercialPerson',
-      'DCC',
-    ];
-
+    final roles = ['User', 'Admin'];
     showDialog(
       context: context,
       builder: (_) => StatefulBuilder(
@@ -1043,7 +1005,9 @@ class _AdminUsersPageState extends State<AdminUsersPage> {
                             final u = filtered[i];
                             final name = u['fullName'] ?? '';
                             final email = u['email'] ?? '';
-                            final role = u['role'] ?? 'User';
+                            final role = (u['isAdmin'] == true)
+                                ? 'Admin'
+                                : 'User';
                             final isApproved = u['isApproved'] ?? false;
                             final color = _roleColor(role);
 

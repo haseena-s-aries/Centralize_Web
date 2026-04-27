@@ -118,7 +118,6 @@ final _sampleNotifications = [
 // ── Main Page ─────────────────────────────────────────────────────────────────
 class DashboardPage extends StatefulWidget {
   final String jwt;
-  final String role;
   final String email;
   final List<String> enabledApps;
   final Future<void> Function() onLogout;
@@ -126,7 +125,6 @@ class DashboardPage extends StatefulWidget {
   const DashboardPage({
     super.key,
     required this.jwt,
-    required this.role,
     required this.email,
     required this.enabledApps,
     required this.onLogout,
@@ -389,7 +387,6 @@ class _DashboardPageState extends State<DashboardPage> {
                         if (!isMobile)
                           _Sidebar(
                             email: widget.email,
-                            role: widget.role,
                             initials: _initials,
                             jwt: widget.jwt,
                             onLogout: widget.onLogout,
@@ -403,7 +400,6 @@ class _DashboardPageState extends State<DashboardPage> {
                               _TopBar(
                                 email: widget.email,
                                 greeting: _computeGreeting(),
-                                role: widget.role,
                                 jwt: widget.jwt,
                                 theme: theme,
                                 isDark: isDark,
@@ -1407,7 +1403,7 @@ class _GlowBlob extends StatelessWidget {
 
 // ── Top Bar ───────────────────────────────────────────────────────────────────
 class _TopBar extends StatelessWidget {
-  final String email, greeting, role, jwt;
+  final String email, greeting, jwt;
   final AppTheme theme;
   final bool isDark;
   final bool isAdmin; // NEW
@@ -1415,7 +1411,6 @@ class _TopBar extends StatelessWidget {
   const _TopBar({
     required this.email,
     required this.greeting,
-    required this.role,
     required this.jwt,
     required this.theme,
     required this.isDark,
@@ -1704,7 +1699,7 @@ class _AddUserButtonState extends State<_AddUserButton> {
 
 // ── Sidebar ───────────────────────────────────────────────────────────────────
 class _Sidebar extends StatelessWidget {
-  final String email, role, initials, jwt;
+  final String email, initials, jwt;
   final Future<void> Function() onLogout;
   final AppTheme theme;
   final bool isAdmin; // NEW
@@ -1712,7 +1707,6 @@ class _Sidebar extends StatelessWidget {
 
   const _Sidebar({
     required this.email,
-    required this.role,
     required this.initials,
     required this.jwt,
     required this.onLogout,
@@ -1914,7 +1908,7 @@ class _Sidebar extends StatelessWidget {
                       ),
                       const SizedBox(height: 1),
                       Text(
-                        role,
+                        isAdmin ? 'Admin' : 'User',
                         style: TextStyle(fontSize: 10.5, color: t.textMuted),
                       ),
                     ],

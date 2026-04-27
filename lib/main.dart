@@ -33,39 +33,29 @@ bool _isJwtExpired(Map<String, dynamic> payload) {
 }
 
 const _kJwtKey = 'centralised_jwt';
-const _kRoleKey = 'centralised_role';
 const _kEmailKey = 'centralised_email';
 const _kThemeKey = 'centralised_theme'; // NEW: persist theme preference
 const _kAppsKey = 'centralised_apps'; // NEW
 
-void _saveSession(
-  String jwt,
-  String role,
-  String email,
-  List<String> enabledApps,
-) {
+void _saveSession(String jwt, String email, List<String> enabledApps) {
   html.window.localStorage[_kJwtKey] = jwt;
-  html.window.localStorage[_kRoleKey] = role;
   html.window.localStorage[_kEmailKey] = email;
   html.window.localStorage[_kAppsKey] = enabledApps.join(','); // NEW
 }
 
 void _clearSession() {
   html.window.localStorage.remove(_kJwtKey);
-  html.window.localStorage.remove(_kRoleKey);
   html.window.localStorage.remove(_kEmailKey);
   html.window.localStorage.remove(_kAppsKey); // NEW
 }
 
 void main() {
   final rawToken = html.window.localStorage[_kJwtKey] ?? '';
-  final rawRole = html.window.localStorage[_kRoleKey] ?? '';
   final rawEmail = html.window.localStorage[_kEmailKey] ?? 'User';
   final rawApps = html.window.localStorage[_kAppsKey] ?? ''; // NEW
   final savedTheme = html.window.localStorage[_kThemeKey] ?? 'dark';
 
   String? validJwt;
-  String role = '';
   String email = 'User';
   List<String> enabledApps = []; // NEW
 
@@ -74,12 +64,11 @@ void main() {
       final payload = _decodeJwtPayload(rawToken);
       if (!_isJwtExpired(payload)) {
         validJwt = rawToken;
-        role = rawRole;
         email = rawEmail;
         enabledApps = rawApps.isEmpty
             ? []
             : rawApps.split(',').map((s) => s.trim()).toList(); // NEW
-        _log('✅ Valid token found for: $email ($role) apps: $enabledApps');
+        _log('✅ Valid token found for: $email apps: $enabledApps');
       } else {
         _log('⚠️ Token expired — clearing session');
         _clearSession();
@@ -100,7 +89,6 @@ void main() {
   runApp(
     MyApp(
       initialJwt: validJwt,
-      initialRole: role,
       initialEmail: email,
       initialEnabledApps: enabledApps, // NEW
       initialThemeMode: isDark ? ThemeMode.dark : ThemeMode.light,
@@ -113,7 +101,6 @@ void main() {
 // ════════════════════════════════════════════════════════════════════════════
 class MyApp extends StatefulWidget {
   final String? initialJwt;
-  final String initialRole;
   final String initialEmail;
   final List<String> initialEnabledApps; // NEW
   final ThemeMode initialThemeMode;
@@ -121,7 +108,6 @@ class MyApp extends StatefulWidget {
   const MyApp({
     super.key,
     this.initialJwt,
-    this.initialRole = '',
     this.initialEmail = 'User',
     this.initialEnabledApps = const [], // NEW
     this.initialThemeMode = ThemeMode.dark,
@@ -180,7 +166,6 @@ class _MyAppState extends State<MyApp> {
       ),
       home: AuthWrapper(
         initialJwt: widget.initialJwt,
-        initialRole: widget.initialRole,
         initialEmail: widget.initialEmail,
         initialEnabledApps: widget.initialEnabledApps, // NEW
       ),
@@ -193,14 +178,12 @@ class _MyAppState extends State<MyApp> {
 // ════════════════════════════════════════════════════════════════════════════
 class AuthWrapper extends StatefulWidget {
   final String? initialJwt;
-  final String initialRole;
   final String initialEmail;
   final List<String> initialEnabledApps; // NEW
 
   const AuthWrapper({
     super.key,
     this.initialJwt,
-    this.initialRole = '',
     this.initialEmail = 'User',
     this.initialEnabledApps = const [], // NEW
   });
@@ -210,7 +193,6 @@ class AuthWrapper extends StatefulWidget {
 
 class _AuthWrapperState extends State<AuthWrapper> {
   late String? _jwt;
-  late String _role;
   late String _email;
   late List<String> _enabledApps; // NEW
 
@@ -218,7 +200,6 @@ class _AuthWrapperState extends State<AuthWrapper> {
   void initState() {
     super.initState();
     _jwt = widget.initialJwt;
-    _role = widget.initialRole;
     _email = widget.initialEmail;
     _enabledApps = widget.initialEnabledApps; // NEW
   }
@@ -228,24 +209,17 @@ class _AuthWrapperState extends State<AuthWrapper> {
     _clearSession();
     setState(() {
       _jwt = null;
-      _role = '';
       _email = 'User';
       _enabledApps = []; // NEW
     });
   }
 
-  // UPDATED: now receives enabledApps
-  void _handleLoginSuccess(
-    String jwt,
-    String role,
-    String email,
-    List<String> enabledApps,
-  ) {
-    _saveSession(jwt, role, email, enabledApps);
+  // UPDATED: role removed from callback
+  void _handleLoginSuccess(String jwt, String email, List<String> enabledApps) {
+    _saveSession(jwt, email, enabledApps);
     if (mounted) {
       setState(() {
         _jwt = jwt;
-        _role = role;
         _email = email;
         _enabledApps = enabledApps; // NEW
       });
@@ -259,7 +233,6 @@ class _AuthWrapperState extends State<AuthWrapper> {
     }
     return DashboardPage(
       jwt: _jwt!,
-      role: _role,
       email: _email,
       enabledApps: _enabledApps, // NEW
       onLogout: _handleLogout,
@@ -374,12 +347,7 @@ class _C {
 // LOGIN PAGE
 // ════════════════════════════════════════════════════════════════════════════
 class LoginPage extends StatefulWidget {
-  final void Function(
-    String jwt,
-    String role,
-    String email,
-    List<String> enabledApps,
-  )?
+  final void Function(String jwt, String email, List<String> enabledApps)?
   onLoginSuccess;
 
   const LoginPage({super.key, this.onLoginSuccess});
@@ -475,7 +443,6 @@ class _LoginPageState extends State<LoginPage> with TickerProviderStateMixin {
           return;
         }
         final payload = _decodeJwtPayload(jwt);
-        final role = payload['role'] as String? ?? '';
         final email =
             (payload['email'] ??
                     payload['username'] ??
@@ -489,7 +456,7 @@ class _LoginPageState extends State<LoginPage> with TickerProviderStateMixin {
             ? <String>[]
             : rawApps.split(',').map((s) => s.trim()).toList();
 
-        widget.onLoginSuccess?.call(jwt, role, email, enabledApps); // UPDATED
+        widget.onLoginSuccess?.call(jwt, email, enabledApps); // UPDATED
       } else if (response.statusCode == 202) {
         final requiresEmail = data['requiresEmail'] as bool? ?? false;
         final employeeCode = data['employeeCode'] as String? ?? identifier;
