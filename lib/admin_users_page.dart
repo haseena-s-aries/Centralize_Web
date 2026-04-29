@@ -492,14 +492,15 @@ class _AdminUsersPageState extends State<AdminUsersPage> {
       },
       body: jsonEncode({
         'fullName': fullName,
-        'isAdmin': role == 'Admin', // ← convert to bool
+        'isAdmin': role == 'Admin',
+        'isApproved': true, // ← ADD THIS — preserve approval status
       }),
     );
     if (resp.statusCode == 200) {
       _showToast('User updated', success: true);
-      _loadUsers();
+      await _loadUsers(); // ← make sure this is awaited so UI refreshes
     } else {
-      _showToast('Update failed', success: false);
+      _showToast('Update failed: ${resp.statusCode}', success: false);
     }
   }
 
@@ -680,13 +681,12 @@ class _AdminUsersPageState extends State<AdminUsersPage> {
                     const SizedBox(width: 12),
                     Expanded(
                       child: GestureDetector(
-                        onTap: () async {
-                          await _updateUser(
-                            user['id'],
-                            nameCtrl.text,
-                            selectedRole,
-                          );
+                        // AFTER (fixed) — pop first, then update + reload
+                        onTap: () {
+                          final roleToSave =
+                              selectedRole; // capture current value before pop
                           Navigator.pop(ctx);
+                          _updateUser(user['id'], nameCtrl.text, roleToSave);
                         },
                         child: Container(
                           height: 44,

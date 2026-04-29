@@ -250,12 +250,49 @@ class _DashboardPageState extends State<DashboardPage> {
     ),
   ];
   Future<void> _openPlasmaApp() async {
-    final safeToken = Uri.encodeComponent(widget.jwt);
-    final url = '${AppUrls.plasmaBaseUrl}?token=$safeToken';
-    if (kIsWeb) {
-      WebRedirect.redirect(url);
-    } else if (await canLaunchUrl(Uri.parse(url))) {
-      await launchUrl(Uri.parse(url), mode: LaunchMode.externalApplication);
+    print('🔵 plasmaApiBase = ${ApiConfig.plasmaUrl}'); // ✅ ADD
+    print(
+      '🔵 central jwt starts with: ${widget.jwt.substring(0, 20)}',
+    ); // ✅ ADD
+    try {
+      final resp = await http.post(
+        Uri.parse('${ApiConfig.plasmaUrl}/api/auth/entry'),
+        headers: {
+          'Authorization': 'Bearer ${widget.jwt}',
+          'Content-Type': 'application/json',
+        },
+      );
+
+      print('🔵 Entry status: ${resp.statusCode}');
+      print('🔵 Entry body: ${resp.body}');
+
+      String tokenToUse = widget.jwt; // fallback
+
+      if (resp.statusCode == 200) {
+        final data = json.decode(resp.body);
+        final plasmaToken = data['token'] as String?;
+        if (plasmaToken != null && plasmaToken.isNotEmpty) {
+          tokenToUse = plasmaToken; // ✅ use plasma token
+          print('✅ Using Plasma token');
+        } else {
+          print('⚠️ No plasma token returned — using central JWT');
+        }
+      }
+
+      final safeToken = Uri.encodeComponent(tokenToUse);
+      final url = '${AppUrls.plasmaBaseUrl}?token=$safeToken';
+
+      if (kIsWeb) {
+        WebRedirect.redirect(url);
+      } else if (await canLaunchUrl(Uri.parse(url))) {
+        await launchUrl(Uri.parse(url), mode: LaunchMode.externalApplication);
+      }
+    } catch (e) {
+      print('❌ _openPlasmaApp error: $e');
+      // fallback to central JWT
+      final safeToken = Uri.encodeComponent(widget.jwt);
+      final url = '${AppUrls.plasmaBaseUrl}?token=$safeToken';
+      if (kIsWeb) WebRedirect.redirect(url);
     }
   }
 
