@@ -1,6 +1,7 @@
 // lib/admin_users_page.dart
 import 'dart:convert';
 import 'package:centraliseapp/ApiConfig.dart';
+import 'package:centraliseapp/role_options.dart';
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 
@@ -22,6 +23,10 @@ class _AdminUsersPageState extends State<AdminUsersPage> {
     switch (role) {
       case 'Admin':
         return const Color(0xFF6366F1);
+      case 'Sr Manager':
+        return const Color(0xFF8B5CF6);
+      case 'Manager':
+        return const Color(0xFF0EA5E9);
       case 'User':
         return const Color(0xFF10B981);
       default:
@@ -30,15 +35,16 @@ class _AdminUsersPageState extends State<AdminUsersPage> {
   }
 
   Map<int, List<String>> _userAppAccess = {};
-
   static const _appChipInfo = {
     'hiring': ('HR', Color(0xFF0EA5E9)),
     'travel': ('TRAVEL', Color(0xFF10B981)),
-    'plasma': ('PLASMA', Color(0xFF16A34A)),
+    'plasma_phase2': ('PLASMA', Color(0xFF16A34A)),
     'padeye': ('CALC', Color(0xFFEC4899)),
     'emailcontacts': ('EMAIL', Color(0xFFF59E0B)),
     'developerdocs': ('DOCS', Color(0xFF7C6EF7)),
+    'visitingcard': ('VCARD', Color(0xFF14B8A6)),
     'centraladmin': ('ADMIN', Color(0xFF6366F1)),
+    'itteam': ('IT', Color(0xFF0891B2)), // ✅ ADD
   };
   String _initials(String name) {
     final parts = name.trim().split(' ');
@@ -54,51 +60,44 @@ class _AdminUsersPageState extends State<AdminUsersPage> {
 
   Future<void> _loadUsers() async {
     setState(() => loading = true);
-    final resp = await http.get(
-      Uri.parse('${ApiConfig.baseUrl}/auth/admin/users'),
-      headers: {
-        'Authorization': 'Bearer ${widget.jwt}',
-        'Content-Type': 'application/json',
-        'Accept': 'application/json',
-      },
-    );
-    if (resp.statusCode == 200) {
-      final loadedUsers = jsonDecode(resp.body) as List;
+    try {
+      final resp = await http.get(
+        Uri.parse('${ApiConfig.baseUrl}/auth/admin/users'),
+        headers: {
+          'Authorization': 'Bearer ${widget.jwt}',
+          'Content-Type': 'application/json',
+          'Accept': 'application/json',
+        },
+      );
+      if (!mounted) return;
 
-      // Fetch app access for all users in parallel
-      final accessFutures = loadedUsers.map((u) async {
-        final id = u['id'] as int;
-        try {
-          final r = await http.get(
-            Uri.parse('${ApiConfig.baseUrl}/auth/admin/users/$id/app-access'),
-            headers: {
-              'Authorization': 'Bearer ${widget.jwt}',
-              'Accept': 'application/json',
-            },
-          );
-          if (r.statusCode == 200) {
-            final list = jsonDecode(r.body) as List;
-            return MapEntry(
-              id,
-              list
-                  .where((a) => a['isEnabled'] == true)
-                  .map<String>((a) => a['appKey'] as String)
-                  .toList(),
-            );
-          }
-        } catch (_) {}
-        return MapEntry(id, <String>[]);
-      });
+      if (resp.statusCode == 200) {
+        final loadedUsers = jsonDecode(resp.body) as List;
+        final access = <int, List<String>>{};
 
-      final entries = await Future.wait(accessFutures);
+        for (final raw in loadedUsers) {
+          final u = raw as Map;
+          final id = u['id'] as int;
+          final enabledApps = (u['enabledApps'] as List? ?? const [])
+              .map((a) => a.toString())
+              .where((a) => a.trim().isNotEmpty)
+              .toList();
+          access[id] = enabledApps;
+        }
 
-      setState(() {
-        users = loadedUsers;
-        _userAppAccess = Map.fromEntries(entries);
-        loading = false;
-      });
-    } else {
+        setState(() {
+          users = loadedUsers;
+          _userAppAccess = access;
+          loading = false;
+        });
+      } else {
+        setState(() => loading = false);
+        _showToast('Unable to load users (${resp.statusCode})', success: false);
+      }
+    } catch (e) {
+      if (!mounted) return;
       setState(() => loading = false);
+      _showToast('Unable to load users. Please check your connection.', success: false);
     }
   }
 
@@ -171,11 +170,13 @@ class _AdminUsersPageState extends State<AdminUsersPage> {
     final allApps = {
       'hiring': false,
       'travel': false,
-      'plasma': false,
+      'plasma_phase2': false,
       'padeye': false,
       'emailcontacts': false,
       'developerdocs': false,
-      'centraladmin': false, // NEW
+      'visitingcard': false,
+      'centraladmin': false,
+      'itteam': false, // ✅ ADD
     };
 
     try {
@@ -199,6 +200,36 @@ class _AdminUsersPageState extends State<AdminUsersPage> {
     return allApps;
   }
 
+  Future<bool> _syncPlasmaUsersFromCentral() async {
+    try {
+      final syncUsersResp = await http.post(
+        Uri.parse('${ApiConfig.plasmaUrl}/api/Sync/users-from-central'),
+        headers: {
+          'Authorization': 'Bearer ${widget.jwt}',
+          'Content-Type': 'application/json',
+          'Accept': 'application/json',
+        },
+      );
+
+      final syncEmployeeIdsResp = await http.post(
+        Uri.parse('${ApiConfig.plasmaUrl}/api/Auth/sync-employee-ids'),
+        headers: {
+          'Authorization': 'Bearer ${widget.jwt}',
+          'Content-Type': 'application/json',
+          'Accept': 'application/json',
+        },
+      );
+
+      return syncUsersResp.statusCode >= 200 &&
+          syncUsersResp.statusCode < 300 &&
+          syncEmployeeIdsResp.statusCode >= 200 &&
+          syncEmployeeIdsResp.statusCode < 300;
+    } catch (e) {
+      debugPrint('Plasma user sync failed after app access update: $e');
+      return false;
+    }
+  }
+
   Future<void> _updateUserAppAccess(
     int userId,
     Map<String, bool> appAccess,
@@ -218,7 +249,17 @@ class _AdminUsersPageState extends State<AdminUsersPage> {
     );
 
     if (resp.statusCode == 200) {
-      _showToast('App access updated', success: true);
+      if (enabledApps.contains('plasma_phase2')) {
+        final synced = await _syncPlasmaUsersFromCentral();
+        _showToast(
+          synced
+              ? 'App access updated and Plasma users synced'
+              : 'App access updated. Plasma sync failed; run sync in Plasma.',
+          success: synced,
+        );
+      } else {
+        _showToast('App access updated', success: true);
+      }
     } else {
       _showToast('Failed to update app access', success: false);
     }
@@ -244,7 +285,11 @@ class _AdminUsersPageState extends State<AdminUsersPage> {
     const appLabels = {
       'hiring': ('Hiring App', Icons.work_rounded, Color(0xFF0EA5E9)),
       'travel': ('Travel App', Icons.flight_rounded, Color(0xFF10B981)),
-      'plasma': ('Plasma', Icons.calendar_month_rounded, Color(0xFF16A34A)),
+      'plasma_phase2': (
+        'Plasma',
+        Icons.calendar_month_rounded,
+        Color(0xFF16A34A),
+      ),
       'padeye': ('Calculations', Icons.calculate_rounded, Color(0xFFEC4899)),
       'emailcontacts': (
         'Email Extraction',
@@ -256,11 +301,21 @@ class _AdminUsersPageState extends State<AdminUsersPage> {
         Icons.description_rounded,
         Color(0xFF7C6EF7),
       ),
+      'visitingcard': (
+        'VisitingCard',
+        Icons.badge_rounded,
+        Color(0xFF14B8A6),
+      ),
       'centraladmin': (
         'Admin Panel',
         Icons.admin_panel_settings_rounded,
         Color(0xFF6366F1),
-      ), // ✅ ADD
+      ),
+      'itteam': (
+        'IT Team',
+        Icons.computer_rounded,
+        Color(0xFF0891B2),
+      ), // ✅ ADD// ✅ ADD
     };
 
     showDialog(
@@ -484,6 +539,8 @@ class _AdminUsersPageState extends State<AdminUsersPage> {
   }
 
   Future<void> _updateUser(int id, String fullName, String role) async {
+    final normalizedRole = normalizeAppRole(role);
+    // Step 1: Update fullName + isAdmin
     final resp = await http.put(
       Uri.parse('${ApiConfig.baseUrl}/auth/admin/users/$id'),
       headers: {
@@ -492,23 +549,56 @@ class _AdminUsersPageState extends State<AdminUsersPage> {
       },
       body: jsonEncode({
         'fullName': fullName,
-        'isAdmin': role == 'Admin',
-        'isApproved': true, // ← ADD THIS — preserve approval status
+        'isAdmin': normalizedRole == 'Admin',
+        'isApproved': true,
       }),
     );
-    if (resp.statusCode == 200) {
-      _showToast('User updated', success: true);
-      await _loadUsers(); // ← make sure this is awaited so UI refreshes
-    } else {
+
+    if (resp.statusCode != 200) {
       _showToast('Update failed: ${resp.statusCode}', success: false);
+      return;
+    }
+
+    // Step 2: Fetch current app access
+    final currentAccess = await _loadUserAppAccess(id);
+
+    // Step 3: Wire Admin role to centralized admin access. IT Team remains app access, not a role.
+    currentAccess['centraladmin'] = normalizedRole == 'Admin';
+
+    // Step 4: Save updated app access
+    final enabledApps = currentAccess.entries
+        .where((e) => e.value)
+        .map((e) => e.key)
+        .toList();
+
+    final accessResp = await http.put(
+      Uri.parse('${ApiConfig.baseUrl}/auth/admin/users/$id/app-access'),
+      headers: {
+        'Authorization': 'Bearer ${widget.jwt}',
+        'Content-Type': 'application/json',
+      },
+      body: jsonEncode({
+        'enabledApps': enabledApps,
+        'approvedRole': normalizedRole,
+      }),
+    );
+
+    if (accessResp.statusCode == 200) {
+      _showToast('User updated', success: true);
+      await _loadUsers();
+    } else {
+      _showToast('User saved but app access update failed', success: false);
+      await _loadUsers();
     }
   }
 
   void _openEditDialog(Map user) {
     final nameCtrl = TextEditingController(text: user['fullName']);
-    String selectedRole = (user['isAdmin'] == true) ? 'Admin' : 'User';
 
-    final roles = ['User', 'Admin'];
+    // ✅ Derive initial role from isAdmin + itteam app access
+    String selectedRole = normalizeAppRole(user['role']?.toString());
+
+    final roles = appRoleOptions;
     showDialog(
       context: context,
       builder: (_) => StatefulBuilder(
@@ -1005,9 +1095,9 @@ class _AdminUsersPageState extends State<AdminUsersPage> {
                             final u = filtered[i];
                             final name = u['fullName'] ?? '';
                             final email = u['email'] ?? '';
-                            final role = (u['isAdmin'] == true)
-                                ? 'Admin'
-                                : 'User';
+                            // ✅ Check itteam from app access
+                            final appKeys = _userAppAccess[u['id']] ?? [];
+                            final role = normalizeAppRole(u['role']?.toString());
                             final isApproved = u['isApproved'] ?? false;
                             final color = _roleColor(role);
 

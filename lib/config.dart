@@ -18,7 +18,7 @@ List<String> extractEnabledApps(String token) {
   final raw = payload['enabled_apps'];
   if (raw is List) return raw.cast<String>();
   if (raw is String) {
-    // Backend sends comma-separated: "hiring,travel,plasma"
+    // Backend sends comma-separated: "hiring,travel,plasma_phase2"
     if (raw.isEmpty) return [];
     return raw.split(',').map((s) => s.trim()).toList();
   }

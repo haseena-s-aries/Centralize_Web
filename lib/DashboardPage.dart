@@ -1,12 +1,14 @@
 // lib/dashboard_page.dart
 import 'dart:math' as math;
+import 'dart:convert';
+import 'dart:html' as html;
 import 'package:centraliseapp/AccessRequestsAdminPage.dart';
 import 'package:centraliseapp/ApiConfig.dart';
+import 'package:centraliseapp/BugReportsPage.dart';
 import 'package:centraliseapp/DeveloperDocsPage.dart';
 import 'package:centraliseapp/RequestAccessPage.dart';
 import 'package:centraliseapp/admin_users_page.dart';
 import 'package:centraliseapp/app_urls.dart';
-import 'package:centraliseapp/main.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
@@ -14,10 +16,25 @@ import 'package:url_launcher/url_launcher.dart';
 import 'admin_register_page.dart';
 import 'pending_users_page.dart';
 import 'web_redirect_stub.dart' if (dart.library.html) 'web_redirect_web.dart';
-import 'dart:convert';
-import 'package:http/http.dart' as http;
 
 final themeNotifier = ValueNotifier<ThemeMode>(ThemeMode.light);
+
+String _formatPersonName(String value) {
+  final base = value.trim().split('@').first;
+  final words = base
+      .split(RegExp(r'[._\-\s]+'))
+      .where((part) => part.trim().isNotEmpty)
+      .toList();
+
+  if (words.isEmpty) return 'User';
+
+  return words
+      .map((word) {
+        final lower = word.toLowerCase();
+        return lower[0].toUpperCase() + lower.substring(1);
+      })
+      .join(' ');
+}
 
 // ── Design Tokens ─────────────────────────────────────────────────────────────
 class AppTheme {
@@ -116,6 +133,186 @@ final _sampleNotifications = [
 ];
 
 // ── Main Page ─────────────────────────────────────────────────────────────────
+const _allAppKeys = [
+  'hiring',
+  'travel',
+  'plasma_phase2',
+  'padeye',
+  'emailcontacts',
+  'developerdocs',
+  'visitingcard',
+];
+
+const _appLabels = {
+  'hiring': 'Hiring App',
+  'travel': 'Travel App',
+  'plasma_phase2': 'Plasma',
+  'padeye': 'Calculations',
+  'emailcontacts': 'Email Extraction',
+  'developerdocs': 'Developer Docs',
+  'visitingcard': 'VisitingCard',
+};
+
+class _NotificationFeed {
+  static Future<List<AppNotification>> load({
+    required String jwt,
+    required String email,
+    required bool isAdmin,
+    required List<String> enabledApps,
+  }) async {
+    final items = <AppNotification>[];
+    final displayName = _formatPersonName(email);
+    final normalizedApps = enabledApps.map((a) => a.toLowerCase()).toSet();
+
+    if (_isFirstSeen(email)) {
+      items.add(
+        AppNotification(
+          title: 'Welcome to OneApp',
+          body: '$displayName is signed in and ready to use approved apps.',
+          time: 'Now',
+          icon: Icons.verified_user_rounded,
+          color: const Color(0xFF10B981),
+          isUnread: true,
+        ),
+      );
+    }
+
+    items.add(
+      AppNotification(
+        title: 'Account active',
+        body: enabledApps.isEmpty
+            ? 'Your profile is active. Request access to apps as needed.'
+            : 'You currently have access to ${enabledApps.length} approved apps.',
+        time: 'Now',
+        icon: Icons.check_circle_rounded,
+        color: const Color(0xFF10B981),
+      ),
+    );
+
+    final missingApps = _allAppKeys
+        .where((key) => !normalizedApps.contains(key))
+        .map((key) => _appLabels[key] ?? key)
+        .toList();
+    if (!isAdmin && missingApps.isNotEmpty) {
+      items.add(
+        AppNotification(
+          title: 'App access available',
+          body: 'Request access for ${missingApps.take(3).join(', ')}.',
+          time: 'Now',
+          icon: Icons.add_circle_rounded,
+          color: AppTheme.accent1,
+          isUnread: true,
+        ),
+      );
+    }
+
+    if (isAdmin) {
+      await _appendPendingUsers(items, jwt);
+      await _appendAccessRequests(items, jwt);
+    }
+
+    return items;
+  }
+
+  static bool _isFirstSeen(String email) {
+    final key = 'oneapp_seen_${email.trim().toLowerCase()}';
+    if (html.window.localStorage[key] == 'true') return false;
+    html.window.localStorage[key] = 'true';
+    return true;
+  }
+
+  static Future<void> _appendPendingUsers(
+    List<AppNotification> items,
+    String jwt,
+  ) async {
+    try {
+      final resp = await http.get(
+        Uri.parse('${ApiConfig.baseUrl}/auth/pending-users'),
+        headers: {'Authorization': 'Bearer $jwt', 'Accept': 'application/json'},
+      );
+      if (resp.statusCode != 200) return;
+      final users = json.decode(resp.body) as List<dynamic>;
+      if (users.isEmpty) return;
+
+      final first = _field(users.first, ['fullName', 'email', 'username']);
+      items.add(
+        AppNotification(
+          title: 'Users pending approval',
+          body: users.length == 1
+              ? '$first is waiting for admin approval.'
+              : '${users.length} users are waiting for admin approval.',
+          time: 'Now',
+          icon: Icons.person_add_rounded,
+          color: AppTheme.accent1,
+          isUnread: true,
+        ),
+      );
+    } catch (_) {}
+  }
+
+  static Future<void> _appendAccessRequests(
+    List<AppNotification> items,
+    String jwt,
+  ) async {
+    try {
+      final resp = await http.get(
+        Uri.parse(
+          '${ApiConfig.baseUrl}/auth/admin/access-requests?status=Pending',
+        ),
+        headers: {'Authorization': 'Bearer $jwt', 'Accept': 'application/json'},
+      );
+      if (resp.statusCode != 200) return;
+      final requests = json.decode(resp.body) as List<dynamic>;
+      if (requests.isEmpty) return;
+
+      final first = requests.first;
+      final user = _field(first, ['fullName', 'email', 'username', 'userName']);
+      final apps = _requestedApps(first);
+      items.add(
+        AppNotification(
+          title: 'App access requests',
+          body: requests.length == 1
+              ? '$user requested $apps.'
+              : '${requests.length} app access requests need review.',
+          time: 'Now',
+          icon: Icons.lock_open_rounded,
+          color: const Color(0xFFF59E0B),
+          isUnread: true,
+        ),
+      );
+    } catch (_) {}
+  }
+
+  static String _field(dynamic row, List<String> keys) {
+    if (row is! Map) return 'User';
+    for (final key in keys) {
+      final value = row[key];
+      if (value != null && value.toString().trim().isNotEmpty) {
+        return _formatPersonName(value.toString());
+      }
+    }
+    return 'User';
+  }
+
+  static String _requestedApps(dynamic row) {
+    if (row is! Map) return 'new app access';
+    final raw =
+        row['requestedApps'] ??
+        row['requestedApp'] ??
+        row['appKeys'] ??
+        row['appKey'];
+    final apps = raw is List
+        ? raw.map((a) => a.toString()).toList()
+        : raw.toString().split(',');
+    final labels = apps
+        .map((key) => key.trim().toLowerCase())
+        .where((key) => key.isNotEmpty && key != 'null')
+        .map((key) => _appLabels[key] ?? key)
+        .toList();
+    return labels.isEmpty ? 'new app access' : labels.take(3).join(', ');
+  }
+}
+
 class DashboardPage extends StatefulWidget {
   final String jwt;
   final String email;
@@ -136,6 +333,26 @@ class DashboardPage extends StatefulWidget {
 
 class _DashboardPageState extends State<DashboardPage> {
   int _pendingRequestCount = 0;
+  int _pendingUserCount = 0;
+
+  bool get _isAdmin {
+    if (widget.enabledApps.contains('centraladmin')) return true;
+
+    try {
+      final parts = widget.jwt.split('.');
+      if (parts.length != 3) return false;
+      final payload =
+          json.decode(
+                utf8.decode(base64Url.decode(base64Url.normalize(parts[1]))),
+              )
+              as Map<String, dynamic>;
+      final isAdmin = payload['is_admin']?.toString().toLowerCase() == 'true';
+      final role = payload['role']?.toString().toLowerCase() == 'admin';
+      return isAdmin || role;
+    } catch (_) {
+      return false;
+    }
+  }
 
   @override
   void initState() {
@@ -144,26 +361,56 @@ class _DashboardPageState extends State<DashboardPage> {
   }
 
   Future<void> _loadPendingCount() async {
-    final isAdmin = widget.enabledApps.contains('centraladmin');
+    final isAdmin = _isAdmin;
     if (!isAdmin) return;
     try {
-      final resp = await http.get(
-        Uri.parse(
-          '${ApiConfig.baseUrl}/auth/admin/access-requests?status=Pending',
+      final headers = {
+        'Authorization': 'Bearer ${widget.jwt}',
+        'Accept': 'application/json',
+      };
+      final responses = await Future.wait([
+        http.get(
+          Uri.parse(
+            '${ApiConfig.baseUrl}/auth/admin/access-requests?status=Pending',
+          ),
+          headers: headers,
         ),
-        headers: {
-          'Authorization': 'Bearer ${widget.jwt}',
-          'Accept': 'application/json',
-        },
-      );
-      if (resp.statusCode == 200) {
-        final list = json.decode(resp.body) as List;
-        if (mounted) setState(() => _pendingRequestCount = list.length);
+        http.get(
+          Uri.parse('${ApiConfig.baseUrl}/auth/pending-users'),
+          headers: headers,
+        ),
+      ]);
+      final accessResp = responses[0];
+      final usersResp = responses[1];
+      if (mounted) {
+        setState(() {
+          if (accessResp.statusCode == 200) {
+            _pendingRequestCount =
+                (json.decode(accessResp.body) as List).length;
+          }
+          if (usersResp.statusCode == 200) {
+            _pendingUserCount = (json.decode(usersResp.body) as List).length;
+          }
+        });
       }
     } catch (_) {}
   }
 
   static final List<_AppTile> _allApps = [
+    _AppTile(
+      appKey: 'bugreports',
+      title: 'Bug Reports',
+      subtitle: 'Issue Tracking',
+      badge: 'SUPPORT',
+      icon: Icons.bug_report_rounded,
+      type: AppType.bugReports,
+      palette: const _Palette(
+        gradient: [Color(0xFFEF4444), Color(0xFFF97316)],
+        glow: Color(0x44EF4444),
+        badgeBg: Color(0xFF2D0A0A),
+        badgeText: Color(0xFFF97316),
+      ),
+    ),
     _AppTile(
       appKey: 'hiring', // NEW
       title: 'Hiring App',
@@ -235,12 +482,26 @@ class _DashboardPageState extends State<DashboardPage> {
       ),
     ),
     _AppTile(
-      appKey: 'plasma', // NEW
+      appKey: 'visitingcard',
+      title: 'VisitingCard',
+      subtitle: 'Digital Visiting Card',
+      badge: 'VCARD',
+      icon: Icons.badge_rounded,
+      type: AppType.visitingCard,
+      palette: const _Palette(
+        gradient: [Color(0xFF14B8A6), Color(0xFF2DD4BF)],
+        glow: Color(0x4414B8A6),
+        badgeBg: Color(0xFF0F2E2A),
+        badgeText: Color(0xFF5EEAD4),
+      ),
+    ),
+    _AppTile(
+      appKey: 'plasma_phase2',
       title: 'Plasma',
       subtitle: 'Calendar & Planning',
       badge: 'PLASMA',
       icon: Icons.calendar_month_rounded,
-      type: AppType.plasma,
+      type: AppType.plasmaPhase2,
       palette: const _Palette(
         gradient: [Color(0xFF16A34A), Color(0xFF22C55E)],
         glow: Color(0x4416A34A),
@@ -249,57 +510,44 @@ class _DashboardPageState extends State<DashboardPage> {
       ),
     ),
   ];
-  Future<void> _openPlasmaApp() async {
-    print('🔵 plasmaApiBase = ${ApiConfig.plasmaUrl}'); // ✅ ADD
-    print(
-      '🔵 central jwt starts with: ${widget.jwt.substring(0, 20)}',
-    ); // ✅ ADD
+  Future<String> _entryTokenForApp(String appKey) async {
     try {
-      final resp = await http.post(
-        Uri.parse('${ApiConfig.plasmaUrl}/api/auth/entry'),
+      final resp = await http.get(
+        Uri.parse('${ApiConfig.baseUrl}/auth/app-entry-token/$appKey'),
         headers: {
           'Authorization': 'Bearer ${widget.jwt}',
-          'Content-Type': 'application/json',
+          'Accept': 'application/json',
         },
       );
-
-      print('🔵 Entry status: ${resp.statusCode}');
-      print('🔵 Entry body: ${resp.body}');
-
-      String tokenToUse = widget.jwt; // fallback
-
       if (resp.statusCode == 200) {
         final data = json.decode(resp.body);
-        final plasmaToken = data['token'] as String?;
-        if (plasmaToken != null && plasmaToken.isNotEmpty) {
-          tokenToUse = plasmaToken; // ✅ use plasma token
-          print('✅ Using Plasma token');
-        } else {
-          print('⚠️ No plasma token returned — using central JWT');
-        }
+        final token = data['token']?.toString();
+        if (token != null && token.isNotEmpty) return token;
       }
+    } catch (_) {}
+    return widget.jwt;
+  }
 
-      final safeToken = Uri.encodeComponent(tokenToUse);
-      final url = '${AppUrls.plasmaBaseUrl}?token=$safeToken';
+  Future<void> _openPlasmaPhase2App() async {
+    final origin = html.window.location.origin;
+    final returnUrl = '$origin/dashboard';
+    final token = await _entryTokenForApp('plasma_phase2');
+    final uri = Uri.parse(
+      AppUrls.plasmaPhase2BaseUrl,
+    ).replace(queryParameters: {'token': token, 'returnUrl': returnUrl});
 
-      if (kIsWeb) {
-        WebRedirect.redirect(url);
-      } else if (await canLaunchUrl(Uri.parse(url))) {
-        await launchUrl(Uri.parse(url), mode: LaunchMode.externalApplication);
-      }
-    } catch (e) {
-      print('❌ _openPlasmaApp error: $e');
-      // fallback to central JWT
-      final safeToken = Uri.encodeComponent(widget.jwt);
-      final url = '${AppUrls.plasmaBaseUrl}?token=$safeToken';
-      if (kIsWeb) WebRedirect.redirect(url);
+    if (kIsWeb) {
+      WebRedirect.redirect(uri.toString());
+    } else if (await canLaunchUrl(uri)) {
+      await launchUrl(uri, mode: LaunchMode.externalApplication);
     }
   }
 
   Future<void> _openHiringApp() async {
+    final token = await _entryTokenForApp('hiring');
     final uri = Uri.parse(
       '${AppUrls.hiringSsoBase}/Sso/ExternalLogin',
-    ).replace(queryParameters: {'token': widget.jwt, 'returnUrl': '/'});
+    ).replace(queryParameters: {'token': token, 'returnUrl': '/'});
     if (kIsWeb)
       WebRedirect.redirect(uri.toString());
     else if (await canLaunchUrl(uri))
@@ -307,9 +555,24 @@ class _DashboardPageState extends State<DashboardPage> {
   }
 
   Future<void> _openTravelApp() async {
+    final token = await _entryTokenForApp('travel');
     final uri = Uri.parse(
       '${AppUrls.travelSsoBase}/Sso/ExternalLogin',
-    ).replace(queryParameters: {'token': widget.jwt, 'returnUrl': '/'});
+    ).replace(queryParameters: {'token': token, 'returnUrl': '/'});
+    if (kIsWeb)
+      WebRedirect.redirect(uri.toString());
+    else if (await canLaunchUrl(uri))
+      await launchUrl(uri, mode: LaunchMode.externalApplication);
+  }
+
+  Future<void> _openVisitingCardApp() async {
+    final origin = html.window.location.origin;
+    final returnUrl = '$origin/dashboard';
+    final token = await _entryTokenForApp('visitingcard');
+    final uri = Uri.parse('${AppUrls.visitingCardBaseUrl}/sso/').replace(
+      queryParameters: {'token': token, 'returnUrl': returnUrl},
+    );
+
     if (kIsWeb)
       WebRedirect.redirect(uri.toString());
     else if (await canLaunchUrl(uri))
@@ -318,24 +581,28 @@ class _DashboardPageState extends State<DashboardPage> {
 
   Future<void> _openApp(_AppTile app, BuildContext context) async {
     switch (app.type) {
-      case AppType.plasma:
-        await _openPlasmaApp();
+      case AppType.plasmaPhase2:
+        await _openPlasmaPhase2App();
       case AppType.hiring:
         await _openHiringApp();
       case AppType.travel:
         await _openTravelApp();
+      case AppType.visitingCard:
+        await _openVisitingCardApp();
       case AppType.emailContacts:
+        final token = await _entryTokenForApp('emailcontacts');
         final uri = Uri.parse(
           '${ApiConfig.djangoUrl}/sso/',
-        ).replace(queryParameters: {'token': widget.jwt});
+        ).replace(queryParameters: {'token': token});
         if (kIsWeb)
           WebRedirect.redirect(uri.toString());
         else if (await canLaunchUrl(uri))
           await launchUrl(uri, mode: LaunchMode.externalApplication);
       case AppType.padeye:
+        final token = await _entryTokenForApp('padeye');
         final uri = Uri.parse(
           '${ApiConfig.padeyeUrl}/sso/',
-        ).replace(queryParameters: {'token': widget.jwt}); // ← widget.jwt
+        ).replace(queryParameters: {'token': token});
         if (kIsWeb)
           WebRedirect.redirect(uri.toString());
         else if (await canLaunchUrl(uri))
@@ -351,6 +618,13 @@ class _DashboardPageState extends State<DashboardPage> {
             ),
           ),
         );
+      case AppType.bugReports:
+        Navigator.push(
+          context,
+          MaterialPageRoute(
+            builder: (_) => BugReportsPage(jwt: widget.jwt, isAdmin: _isAdmin),
+          ),
+        );
       default:
         break;
     }
@@ -362,13 +636,6 @@ class _DashboardPageState extends State<DashboardPage> {
     return widget.email.isNotEmpty ? widget.email[0].toUpperCase() : '?';
   }
 
-  static String _computeGreeting() {
-    final h = DateTime.now().hour;
-    if (h < 12) return 'morning';
-    if (h < 17) return 'afternoon';
-    return 'evening';
-  }
-
   @override
   Widget build(BuildContext context) {
     return ValueListenableBuilder<ThemeMode>(
@@ -376,10 +643,19 @@ class _DashboardPageState extends State<DashboardPage> {
       builder: (context, mode, _) {
         final isDark = mode == ThemeMode.dark;
         final theme = AppTheme(isDark);
-        final apps = _allApps
-            .where((a) => widget.enabledApps.contains(a.appKey))
-            .toList();
-        final isAdmin = widget.enabledApps.contains('centraladmin');
+        final isAdmin = _isAdmin;
+        final enabledAppKeys = widget.enabledApps
+            .map((app) => app.trim().toLowerCase())
+            .toSet();
+        final apps = isAdmin
+            ? List<_AppTile>.from(_allApps)
+            : _allApps
+                  .where(
+                    (a) =>
+                        a.appKey == 'bugreports' ||
+                        enabledAppKeys.contains(a.appKey.toLowerCase()),
+                  )
+                  .toList();
 
         return LayoutBuilder(
           builder: (context, constraints) {
@@ -430,13 +706,14 @@ class _DashboardPageState extends State<DashboardPage> {
                             theme: theme,
                             isAdmin: isAdmin,
                             pendingRequestCount: _pendingRequestCount, // NEW
+                            pendingUserCount: _pendingUserCount,
+                            onAdminCountsChanged: _loadPendingCount,
                           ),
                         Expanded(
                           child: Column(
                             children: [
                               _TopBar(
                                 email: widget.email,
-                                greeting: _computeGreeting(),
                                 jwt: widget.jwt,
                                 theme: theme,
                                 isDark: isDark,
@@ -449,6 +726,10 @@ class _DashboardPageState extends State<DashboardPage> {
                                   onTap: (a) => _openApp(a, context),
                                   theme: theme,
                                   isDark: isDark,
+                                  jwt: widget.jwt,
+                                  email: widget.email,
+                                  isAdmin: isAdmin,
+                                  enabledApps: widget.enabledApps,
                                 ),
                               ),
                             ],
@@ -473,12 +754,20 @@ class _MainContent extends StatelessWidget {
   final void Function(_AppTile) onTap;
   final AppTheme theme;
   final bool isDark;
+  final String jwt;
+  final String email;
+  final bool isAdmin;
+  final List<String> enabledApps;
 
   const _MainContent({
     required this.apps,
     required this.onTap,
     required this.theme,
     required this.isDark,
+    required this.jwt,
+    required this.email,
+    required this.isAdmin,
+    required this.enabledApps,
   });
 
   @override
@@ -495,7 +784,14 @@ class _MainContent extends StatelessWidget {
               Expanded(
                 child: _AppList(apps: apps, onTap: onTap, theme: theme),
               ),
-              _NotificationsPanel(theme: theme, isDark: isDark),
+              _NotificationsPanel(
+                theme: theme,
+                isDark: isDark,
+                jwt: jwt,
+                email: email,
+                isAdmin: isAdmin,
+                enabledApps: enabledApps,
+              ),
             ],
           );
         }
@@ -506,7 +802,14 @@ class _MainContent extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               _AppList(apps: apps, onTap: onTap, theme: theme),
-              _NotificationsPanelCompact(theme: theme, isDark: isDark),
+              _NotificationsPanelCompact(
+                theme: theme,
+                isDark: isDark,
+                jwt: jwt,
+                email: email,
+                isAdmin: isAdmin,
+                enabledApps: enabledApps,
+              ),
               const SizedBox(height: 24),
             ],
           ),
@@ -932,14 +1235,58 @@ class _AppCardState extends State<_AppCard>
 class _NotificationsPanel extends StatefulWidget {
   final AppTheme theme;
   final bool isDark;
-  const _NotificationsPanel({required this.theme, required this.isDark});
+  final String jwt;
+  final String email;
+  final bool isAdmin;
+  final List<String> enabledApps;
+  const _NotificationsPanel({
+    required this.theme,
+    required this.isDark,
+    required this.jwt,
+    required this.email,
+    required this.isAdmin,
+    required this.enabledApps,
+  });
 
   @override
   State<_NotificationsPanel> createState() => _NotificationsPanelState();
 }
 
 class _NotificationsPanelState extends State<_NotificationsPanel> {
-  List<AppNotification> _notifications = List.from(_sampleNotifications);
+  bool _open = true;
+  bool _loading = true;
+  List<AppNotification> _notifications = [];
+
+  @override
+  void initState() {
+    super.initState();
+    _loadNotifications();
+  }
+
+  @override
+  void didUpdateWidget(covariant _NotificationsPanel oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.jwt != widget.jwt ||
+        oldWidget.email != widget.email ||
+        oldWidget.enabledApps.join(',') != widget.enabledApps.join(',')) {
+      _loadNotifications();
+    }
+  }
+
+  Future<void> _loadNotifications() async {
+    setState(() => _loading = true);
+    final items = await _NotificationFeed.load(
+      jwt: widget.jwt,
+      email: widget.email,
+      isAdmin: widget.isAdmin,
+      enabledApps: widget.enabledApps,
+    );
+    if (!mounted) return;
+    setState(() {
+      _notifications = items;
+      _loading = false;
+    });
+  }
 
   void _markAllRead() {
     setState(() {
@@ -958,10 +1305,42 @@ class _NotificationsPanelState extends State<_NotificationsPanel> {
     });
   }
 
+  void _clearNotifications() {
+    setState(() => _notifications.clear());
+  }
+
   @override
   Widget build(BuildContext context) {
     final t = widget.theme;
     final unreadCount = _notifications.where((n) => n.isUnread).length;
+
+    if (!_open) {
+      return AnimatedContainer(
+        duration: const Duration(milliseconds: 220),
+        width: 54,
+        decoration: BoxDecoration(
+          color: t.bgCard,
+          border: Border(left: BorderSide(color: t.border)),
+        ),
+        child: Padding(
+          padding: const EdgeInsets.only(top: 18),
+          child: Align(
+            alignment: Alignment.topCenter,
+            child: Tooltip(
+              message: 'Open notifications',
+              child: GestureDetector(
+                onTap: () => setState(() => _open = true),
+                child: _NotificationBadgeButton(
+                  theme: t,
+                  count: unreadCount,
+                  icon: Icons.notifications_rounded,
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+    }
 
     return AnimatedContainer(
       duration: const Duration(milliseconds: 300),
@@ -1018,25 +1397,60 @@ class _NotificationsPanelState extends State<_NotificationsPanel> {
                   ),
                 ],
                 const Spacer(),
-                if (unreadCount > 0)
+                if (_notifications.isNotEmpty)
                   GestureDetector(
-                    onTap: _markAllRead,
+                    onTap: _clearNotifications,
                     child: Text(
-                      'Mark all read',
+                      'Clear',
                       style: TextStyle(
                         fontSize: 11,
-                        color: AppTheme.accent1.withOpacity(0.8),
-                        fontWeight: FontWeight.w600,
+                        color: const Color(0xFFEF4444).withOpacity(0.9),
+                        fontWeight: FontWeight.w700,
                       ),
                     ),
                   ),
+                if (unreadCount > 0)
+                  Padding(
+                    padding: const EdgeInsets.only(left: 10),
+                    child: GestureDetector(
+                      onTap: _markAllRead,
+                      child: Text(
+                        'Read',
+                        style: TextStyle(
+                          fontSize: 11,
+                          color: AppTheme.accent1.withOpacity(0.8),
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                  ),
+                IconButton(
+                  tooltip: 'Close notifications',
+                  onPressed: () => setState(() => _open = false),
+                  icon: Icon(
+                    Icons.keyboard_double_arrow_right_rounded,
+                    size: 17,
+                    color: t.textMuted,
+                  ),
+                ),
               ],
             ),
           ),
 
           // Notification list
           Expanded(
-            child: _notifications.isEmpty
+            child: _loading
+                ? Center(
+                    child: SizedBox(
+                      width: 22,
+                      height: 22,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        color: AppTheme.accent1,
+                      ),
+                    ),
+                  )
+                : _notifications.isEmpty
                 ? Center(
                     child: Column(
                       mainAxisSize: MainAxisSize.min,
@@ -1082,7 +1496,18 @@ class _NotificationsPanelState extends State<_NotificationsPanel> {
 class _NotificationsPanelCompact extends StatefulWidget {
   final AppTheme theme;
   final bool isDark;
-  const _NotificationsPanelCompact({required this.theme, required this.isDark});
+  final String jwt;
+  final String email;
+  final bool isAdmin;
+  final List<String> enabledApps;
+  const _NotificationsPanelCompact({
+    required this.theme,
+    required this.isDark,
+    required this.jwt,
+    required this.email,
+    required this.isAdmin,
+    required this.enabledApps,
+  });
 
   @override
   State<_NotificationsPanelCompact> createState() =>
@@ -1092,7 +1517,32 @@ class _NotificationsPanelCompact extends StatefulWidget {
 class _NotificationsPanelCompactState
     extends State<_NotificationsPanelCompact> {
   bool _expanded = false;
-  List<AppNotification> _notifications = List.from(_sampleNotifications);
+  bool _loading = true;
+  List<AppNotification> _notifications = [];
+
+  @override
+  void initState() {
+    super.initState();
+    _loadNotifications();
+  }
+
+  Future<void> _loadNotifications() async {
+    final items = await _NotificationFeed.load(
+      jwt: widget.jwt,
+      email: widget.email,
+      isAdmin: widget.isAdmin,
+      enabledApps: widget.enabledApps,
+    );
+    if (!mounted) return;
+    setState(() {
+      _notifications = items;
+      _loading = false;
+    });
+  }
+
+  void _clearNotifications() {
+    setState(() => _notifications.clear());
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -1152,6 +1602,21 @@ class _NotificationsPanelCompactState
                     ),
                   ],
                   const Spacer(),
+                  if (_notifications.isNotEmpty)
+                    GestureDetector(
+                      onTap: _clearNotifications,
+                      child: const Padding(
+                        padding: EdgeInsets.only(right: 10),
+                        child: Text(
+                          'Clear',
+                          style: TextStyle(
+                            fontSize: 11,
+                            color: Color(0xFFEF4444),
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ),
+                    ),
                   Icon(
                     _expanded
                         ? Icons.keyboard_arrow_up_rounded
@@ -1172,17 +1637,28 @@ class _NotificationsPanelCompactState
                 border: Border.all(color: t.border),
               ),
               child: Column(
-                children: _notifications
-                    .map(
-                      (n) => _NotificationItem(
-                        notification: n,
-                        theme: t,
-                        onDismiss: () {
-                          setState(() => _notifications.remove(n));
-                        },
-                      ),
-                    )
-                    .toList(),
+                children: _loading
+                    ? [
+                        const Padding(
+                          padding: EdgeInsets.all(18),
+                          child: SizedBox(
+                            width: 20,
+                            height: 20,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          ),
+                        ),
+                      ]
+                    : _notifications
+                          .map(
+                            (n) => _NotificationItem(
+                              notification: n,
+                              theme: t,
+                              onDismiss: () {
+                                setState(() => _notifications.remove(n));
+                              },
+                            ),
+                          )
+                          .toList(),
               ),
             ),
         ],
@@ -1192,6 +1668,57 @@ class _NotificationsPanelCompactState
 }
 
 // ── Single Notification Item ──────────────────────────────────────────────────
+class _NotificationBadgeButton extends StatelessWidget {
+  final AppTheme theme;
+  final int count;
+  final IconData icon;
+
+  const _NotificationBadgeButton({
+    required this.theme,
+    required this.count,
+    required this.icon,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Stack(
+      clipBehavior: Clip.none,
+      children: [
+        Container(
+          width: 34,
+          height: 34,
+          decoration: BoxDecoration(
+            color: theme.bgSurface,
+            borderRadius: BorderRadius.circular(10),
+            border: Border.all(color: theme.border),
+          ),
+          child: Icon(icon, size: 16, color: AppTheme.accent1),
+        ),
+        if (count > 0)
+          Positioned(
+            right: -4,
+            top: -5,
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+              decoration: BoxDecoration(
+                color: AppTheme.accent1,
+                borderRadius: BorderRadius.circular(20),
+              ),
+              child: Text(
+                '$count',
+                style: const TextStyle(
+                  fontSize: 9,
+                  fontWeight: FontWeight.w800,
+                  color: Colors.white,
+                ),
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+}
+
 class _NotificationItem extends StatefulWidget {
   final AppNotification notification;
   final AppTheme theme;
@@ -1440,14 +1967,13 @@ class _GlowBlob extends StatelessWidget {
 
 // ── Top Bar ───────────────────────────────────────────────────────────────────
 class _TopBar extends StatelessWidget {
-  final String email, greeting, jwt;
+  final String email, jwt;
   final AppTheme theme;
   final bool isDark;
   final bool isAdmin; // NEW
   final List<String> enabledApps; // NEW
   const _TopBar({
     required this.email,
-    required this.greeting,
     required this.jwt,
     required this.theme,
     required this.isDark,
@@ -1459,10 +1985,11 @@ class _TopBar extends StatelessWidget {
     final allAppKeys = [
       'hiring',
       'travel',
-      'plasma',
+      'plasma_phase2',
       'padeye',
       'emailcontacts',
       'developerdocs',
+      'visitingcard',
     ];
     // Import enabledApps in _TopBar
     // We'll pass it as parameter
@@ -1491,52 +2018,19 @@ class _TopBar extends StatelessWidget {
       ),
       child: Row(
         children: [
-          Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                children: [
-                  Text(
-                    'Good $greeting  ',
-                    style: TextStyle(
-                      fontSize: 14,
-                      color: t.textMuted,
-                      fontWeight: FontWeight.w400,
-                    ),
-                  ),
-                  RepaintBoundary(child: _PulseDot()),
-                ],
-              ),
-              const SizedBox(height: 2),
-              ShaderMask(
-                shaderCallback: (b) => LinearGradient(
-                  colors: isDark
-                      ? [t.textPri, const Color(0xFFB8BFFF)]
-                      : [const Color(0xFF0D0F1A), AppTheme.accent1],
-                ).createShader(b),
-                child: Text(
-                  email.split('@').first,
-                  style: const TextStyle(
-                    fontSize: 22,
-                    fontWeight: FontWeight.w800,
-                    color: Colors.white,
-                    letterSpacing: -0.6,
-                  ),
-                ),
-              ),
-            ],
-          ),
           const Spacer(),
           _ThemeToggle(isDark: isDark),
           // Show Request Access button if user doesn't have all apps
-          if (![
-            'hiring',
-            'travel',
-            'plasma',
-            'padeye',
-            'emailcontacts',
-            'developerdocs',
-          ].every((k) => enabledApps.contains(k))) ...[
+          if (!isAdmin &&
+              ![
+                'hiring',
+                'travel',
+                'plasma_phase2',
+                'padeye',
+                'emailcontacts',
+                'developerdocs',
+                'visitingcard',
+              ].every((k) => enabledApps.contains(k))) ...[
             const SizedBox(width: 12),
             _IconChip(
               icon: Icons.add_circle_rounded,
@@ -1741,6 +2235,8 @@ class _Sidebar extends StatelessWidget {
   final AppTheme theme;
   final bool isAdmin; // NEW
   final int pendingRequestCount; // NEW
+  final int pendingUserCount;
+  final VoidCallback? onAdminCountsChanged;
 
   const _Sidebar({
     required this.email,
@@ -1750,11 +2246,14 @@ class _Sidebar extends StatelessWidget {
     required this.theme,
     required this.isAdmin, // NEW
     this.pendingRequestCount = 0,
+    this.pendingUserCount = 0,
+    this.onAdminCountsChanged,
   });
 
   @override
   Widget build(BuildContext context) {
     final t = theme;
+    final displayName = _formatPersonName(email);
     return AnimatedContainer(
       duration: const Duration(milliseconds: 300),
       width: AppTheme.sidebarW,
@@ -1802,7 +2301,7 @@ class _Sidebar extends StatelessWidget {
                     colors: [AppTheme.accent1, AppTheme.accent2],
                   ).createShader(b),
                   child: const Text(
-                    'Central',
+                    'OneApp',
                     style: TextStyle(
                       fontSize: 20,
                       fontWeight: FontWeight.w800,
@@ -1855,24 +2354,34 @@ class _Sidebar extends StatelessWidget {
 
                         theme: t,
                         badge: pendingRequestCount, // NEW
-                        onTap: () => Navigator.push(
-                          context,
-                          MaterialPageRoute(
-                            builder: (_) => AccessRequestsAdminPage(jwt: jwt),
-                          ),
-                        ),
+                        onTap: () async {
+                          await Navigator.push(
+                            context,
+                            MaterialPageRoute(
+                              builder: (_) => AccessRequestsAdminPage(
+                                jwt: jwt,
+                                onChanged: onAdminCountsChanged,
+                              ),
+                            ),
+                          );
+                          onAdminCountsChanged?.call();
+                        },
                       ),
                     ],
                     _SidebarItem(
                       icon: Icons.pending_actions_rounded,
                       label: 'Pending Users',
                       theme: t,
-                      onTap: () => Navigator.push(
-                        context,
-                        MaterialPageRoute(
-                          builder: (_) => PendingUsersPage(jwt: jwt),
-                        ),
-                      ),
+                      badge: pendingUserCount,
+                      onTap: () async {
+                        await Navigator.push(
+                          context,
+                          MaterialPageRoute(
+                            builder: (_) => PendingUsersPage(jwt: jwt),
+                          ),
+                        );
+                        onAdminCountsChanged?.call();
+                      },
                     ),
                     _SidebarItem(
                       icon: Icons.manage_accounts_rounded,
@@ -1935,7 +2444,7 @@ class _Sidebar extends StatelessWidget {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        email.split('@').first,
+                        displayName,
                         style: TextStyle(
                           fontWeight: FontWeight.w600,
                           fontSize: 13,
@@ -2105,12 +2614,14 @@ class _SidebarItemState extends State<_SidebarItem> {
 // ── Data Models ───────────────────────────────────────────────────────────────
 enum AppType {
   survey,
-  plasma,
+  bugReports,
+  plasmaPhase2,
   hiring,
   travel,
   emailContacts,
   padeye,
   developerDocs,
+  visitingCard,
 }
 
 class _AppTile {
@@ -2130,3 +2641,4 @@ class _AppTile {
     required this.palette,
   });
 }
+

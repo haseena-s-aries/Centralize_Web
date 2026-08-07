@@ -1,10 +1,14 @@
 import 'package:centraliseapp/ApiConfig.dart';
-import 'package:centraliseapp/DashboardPage.dart';
-import 'package:centraliseapp/forgot_password_page.dart';
-import 'package:centraliseapp/register_page.dart';
+import 'package:centraliseapp/DeferredDashboardPage.dart';
+import 'package:centraliseapp/Services/auth_service.dart';
+
+import 'package:centraliseapp/forgot_password_page.dart'
+    deferred as forgot_flow;
+import 'package:centraliseapp/register_page.dart' deferred as register_flow;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'dart:async';
 import 'dart:convert';
 import 'package:http/http.dart' as http;
 import 'dart:html' as html;
@@ -26,40 +30,133 @@ Map<String, dynamic> _decodeJwtPayload(String token) {
 
 bool _isJwtExpired(Map<String, dynamic> payload) {
   final exp = payload['exp'];
-  if (exp is! int) return true;
+  final seconds = exp is int
+      ? exp
+      : exp is num
+      ? exp.toInt()
+      : int.tryParse(exp?.toString() ?? '');
+  if (seconds == null) return true;
   return DateTime.now().toUtc().isAfter(
-    DateTime.fromMillisecondsSinceEpoch(exp * 1000, isUtc: true),
+    DateTime.fromMillisecondsSinceEpoch(seconds * 1000, isUtc: true),
   );
 }
 
 const _kJwtKey = 'centralised_jwt';
 const _kEmailKey = 'centralised_email';
+const _kRoleKey = 'centralised_role';
 const _kThemeKey = 'centralised_theme'; // NEW: persist theme preference
 const _kAppsKey = 'centralised_apps'; // NEW
-
+const _kLoggedOutTokenKey = 'centralised_logged_out_token';
+const _kRememberMeKey = 'centralised_remember_me';
+const _legacyRememberKeys = ['remember_me', 'rememberMe', 'isRememberMe'];
 void _saveSession(String jwt, String email, List<String> enabledApps) {
+  _log('RememberMe: saving persistent session');
+  html.window.localStorage[_kRememberMeKey] = 'true';
+  for (final key in _legacyRememberKeys) {
+    html.window.localStorage.remove(key);
+  }
+
+  html.window.localStorage[_kJwtKey] = jwt;
+  html.window.localStorage[_kEmailKey] = email;
+  html.window.localStorage[_kAppsKey] = enabledApps.join(',');
+
+  String role = _deriveRoleFromApps(enabledApps);
+  try {
+    final payload = _decodeJwtPayload(jwt);
+    final tokenRole = payload['role'] as String?;
+    role = tokenRole?.isNotEmpty == true
+        ? tokenRole!
+        : _deriveRoleFromApps(
+            enabledApps,
+            isAdmin: payload['is_admin']?.toString().toLowerCase() == 'true',
+          );
+  } catch (_) {}
+
   html.window.localStorage[_kJwtKey] = jwt;
   html.window.localStorage[_kEmailKey] = email;
   html.window.localStorage[_kAppsKey] = enabledApps.join(','); // NEW
+  html.window.localStorage[_kRoleKey] = role;
 }
 
 void _clearSession() {
+  _log('RememberMe: clearing local session');
   html.window.localStorage.remove(_kJwtKey);
   html.window.localStorage.remove(_kEmailKey);
-  html.window.localStorage.remove(_kAppsKey); // NEW
+  html.window.localStorage.remove(_kRoleKey);
+  html.window.localStorage.remove(_kAppsKey);
+  html.window.localStorage.remove(_kRememberMeKey);
+  for (final key in _legacyRememberKeys) {
+    html.window.localStorage.remove(key);
+  }
+}
+
+void _stripUrlToken() {
+  html.window.history.replaceState(
+    null,
+    html.document.title,
+    html.window.location.pathname,
+  );
+}
+
+void _markLoggedOutToken(String? token) {
+  final value = (token ?? '').trim();
+  if (value.isNotEmpty) {
+    html.window.localStorage[_kLoggedOutTokenKey] = value;
+  }
+}
+
+Future<void> _clearServerSessionCookie() async {
+  try {
+    _log('RememberMe: clearing server auth cookie');
+    await html.HttpRequest.request(
+      '${ApiConfig.baseUrl}/auth/logout',
+      method: 'POST',
+      withCredentials: true,
+    ).timeout(const Duration(seconds: 8));
+  } catch (e) {
+    _log('RememberMe: server cookie clear failed: $e');
+  }
+}
+
+String _deriveRoleFromApps(List<String> enabledApps, {bool isAdmin = false}) {
+  final apps = enabledApps.map((a) => a.toLowerCase()).toSet();
+  if (isAdmin || apps.contains('centraladmin')) return 'Admin';
+  return 'User';
 }
 
 void main() {
+  final inboundToken =
+      Uri.base.queryParameters['token'] ??
+      Uri.base.queryParameters['access_token'];
+  if (inboundToken != null && inboundToken.isNotEmpty) {
+    final loggedOutToken = html.window.localStorage[_kLoggedOutTokenKey] ?? '';
+    final accepted = loggedOutToken == inboundToken
+        ? false
+        : AuthService.handleSsoToken(inboundToken);
+    if (accepted) {
+      html.window.localStorage.remove(_kLoggedOutTokenKey);
+      _stripUrlToken();
+    } else if (loggedOutToken == inboundToken) {
+      _stripUrlToken();
+    }
+  }
+
   final rawToken = html.window.localStorage[_kJwtKey] ?? '';
   final rawEmail = html.window.localStorage[_kEmailKey] ?? 'User';
   final rawApps = html.window.localStorage[_kAppsKey] ?? ''; // NEW
-  final savedTheme = html.window.localStorage[_kThemeKey] ?? 'dark';
+  final rememberMeEnabled = html.window.localStorage[_kRememberMeKey] == 'true';
+  final savedTheme = html.window.localStorage[_kThemeKey] ?? 'light';
 
   String? validJwt;
   String email = 'User';
   List<String> enabledApps = []; // NEW
 
-  if (rawToken.isNotEmpty) {
+  _log('RememberMe: startup flag centralised_remember_me=$rememberMeEnabled');
+
+  if (!rememberMeEnabled && rawToken.isNotEmpty) {
+    _log('RememberMe: startup restore blocked; clearing stale local token');
+    _clearSession();
+  } else if (rawToken.isNotEmpty) {
     try {
       final payload = _decodeJwtPayload(rawToken);
       if (!_isJwtExpired(payload)) {
@@ -83,7 +180,7 @@ void main() {
 
   WidgetsFlutterBinding.ensureInitialized();
 
-  final isDark = savedTheme != 'light';
+  final isDark = savedTheme == 'dark';
   // ... rest unchanged ...
 
   runApp(
@@ -110,7 +207,7 @@ class MyApp extends StatefulWidget {
     this.initialJwt,
     this.initialEmail = 'User',
     this.initialEnabledApps = const [], // NEW
-    this.initialThemeMode = ThemeMode.dark,
+    this.initialThemeMode = ThemeMode.light,
   });
 
   static _MyAppState? of(BuildContext context) =>
@@ -132,8 +229,8 @@ class _MyAppState extends State<MyApp> {
   void toggleTheme() {
     setState(() {
       _themeMode = _themeMode == ThemeMode.light
-          ? ThemeMode.light
-          : ThemeMode.dark;
+          ? ThemeMode.dark
+          : ThemeMode.light;
     });
     final isLight = _themeMode == ThemeMode.light;
     html.window.localStorage[_kThemeKey] = isLight ? 'light' : 'dark';
@@ -151,7 +248,7 @@ class _MyAppState extends State<MyApp> {
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: 'Centralised Login',
+      title: 'OneApp',
       debugShowCheckedModeBanner: false,
       themeMode: _themeMode,
       theme: ThemeData(
@@ -176,6 +273,129 @@ class _MyAppState extends State<MyApp> {
 // ════════════════════════════════════════════════════════════════════════════
 // AUTH WRAPPER
 // ════════════════════════════════════════════════════════════════════════════
+class StartupSplash extends StatelessWidget {
+  const StartupSplash({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final isLight = Theme.of(context).brightness == Brightness.light;
+    final background = isLight
+        ? const LinearGradient(
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+            colors: [Color(0xFFF0F0F8), Color(0xFFE8E4F8)],
+          )
+        : const LinearGradient(
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+            colors: [Color(0xFF0D0F1A), Color(0xFF1A1035)],
+          );
+    final textMuted = isLight ? const Color(0xFF6B7280) : Colors.white70;
+
+    return Scaffold(
+      body: Container(
+        width: double.infinity,
+        height: double.infinity,
+        decoration: BoxDecoration(gradient: background),
+        child: Stack(
+          children: [
+            Positioned(
+              top: -80,
+              right: MediaQuery.of(context).size.width * 0.12,
+              child: Container(
+                width: 240,
+                height: 240,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: const Color(0xFF6C63FF).withOpacity(0.18),
+                ),
+              ),
+            ),
+            Positioned(
+              bottom: 90,
+              left: MediaQuery.of(context).size.width * 0.1,
+              child: Container(
+                width: 180,
+                height: 180,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: const Color(0xFF3ECFFF).withOpacity(0.14),
+                ),
+              ),
+            ),
+            Center(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Container(
+                    width: 58,
+                    height: 58,
+                    decoration: BoxDecoration(
+                      gradient: const LinearGradient(
+                        colors: [Color(0xFF6C63FF), Color(0xFF3ECFFF)],
+                      ),
+                      borderRadius: BorderRadius.circular(18),
+                      boxShadow: [
+                        BoxShadow(
+                          color: const Color(0xFF6C63FF).withOpacity(0.32),
+                          blurRadius: 38,
+                          offset: const Offset(0, 16),
+                        ),
+                      ],
+                    ),
+                    child: const Icon(
+                      Icons.apps_rounded,
+                      color: Colors.white,
+                      size: 28,
+                    ),
+                  ),
+                  const SizedBox(height: 18),
+                  ShaderMask(
+                    shaderCallback: (b) => const LinearGradient(
+                      colors: [Color(0xFF6C63FF), Color(0xFF3ECFFF)],
+                    ).createShader(b),
+                    child: const Text(
+                      'OneApp',
+                      style: TextStyle(
+                        fontSize: 42,
+                        fontWeight: FontWeight.w800,
+                        color: Colors.white,
+                        letterSpacing: 0,
+                        height: 1,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  Text(
+                    'Your unified workspace.\nOne login, every tool.',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      fontSize: 15,
+                      height: 1.55,
+                      color: textMuted,
+                    ),
+                  ),
+                  const SizedBox(height: 28),
+                  const SizedBox(
+                    width: 32,
+                    height: 32,
+                    child: CircularProgressIndicator(
+                      strokeWidth: 3,
+                      valueColor: AlwaysStoppedAnimation<Color>(
+                        Color(0xFF6C63FF),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
 class AuthWrapper extends StatefulWidget {
   final String? initialJwt;
   final String initialEmail;
@@ -195,43 +415,156 @@ class _AuthWrapperState extends State<AuthWrapper> {
   late String? _jwt;
   late String _email;
   late List<String> _enabledApps; // NEW
+  late bool _sessionPersisted;
+  bool _checkingSession = true;
+  StreamSubscription<html.PopStateEvent>? _popStateSub;
+  StreamSubscription<html.Event>? _focusSub;
 
   @override
   void initState() {
     super.initState();
+
     _jwt = widget.initialJwt;
     _email = widget.initialEmail;
-    _enabledApps = widget.initialEnabledApps; // NEW
+    _enabledApps = widget.initialEnabledApps;
+
+    _popStateSub = html.window.onPopState.listen((_) => _syncLogoutState());
+    _focusSub = html.window.onFocus.listen((_) => _syncLogoutState());
+
+    final rememberMeEnabled =
+        html.window.localStorage[_kRememberMeKey] == 'true';
+
+    final hasRememberedSession =
+        rememberMeEnabled && _jwt != null && _jwt!.isNotEmpty;
+
+    if (hasRememberedSession) {
+      _sessionPersisted = true;
+      _checkingSession = false;
+      return;
+    }
+
+    _jwt = null;
+    _email = 'User';
+    _enabledApps = [];
+    _sessionPersisted = false;
+
+    if (!rememberMeEnabled) {
+      _clearSession();
+      _checkingSession = false;
+      return;
+    }
+
+    _checkingSession = true;
+
+    AuthService.refreshSession()
+        .then((session) {
+          if (!mounted) return;
+          if (session == null) {
+            final stillValid = AuthService.isSessionValid();
+            setState(() {
+              if (stillValid) {
+                _jwt = AuthService.getToken() ?? _jwt;
+                _email = AuthService.getEmail() ?? _email;
+                _enabledApps = AuthService.getEnabledApps();
+                _sessionPersisted = true;
+              } else {
+                _jwt = null;
+                _email = 'User';
+                _enabledApps = [];
+                _sessionPersisted = false;
+              }
+              _checkingSession = false;
+            });
+          } else {
+            setState(() {
+              _jwt = session.token;
+              _email = session.email.isEmpty ? _email : session.email;
+              _enabledApps = session.enabledApps;
+              _sessionPersisted = true;
+              _checkingSession = false;
+            });
+          }
+        })
+        .catchError((_) {
+          if (!mounted) return;
+          setState(() {
+            _checkingSession = false;
+          });
+        });
+  }
+
+  void _syncLogoutState() {
+    if (!mounted) return;
+    final token = html.window.localStorage[_kJwtKey] ?? '';
+    if (_sessionPersisted && token.isEmpty && (_jwt?.isNotEmpty ?? false)) {
+      setState(() {
+        _jwt = null;
+        _email = 'User';
+        _enabledApps = [];
+        _sessionPersisted = false;
+      });
+    }
+  }
+
+  @override
+  void dispose() {
+    _popStateSub?.cancel();
+    _focusSub?.cancel();
+    super.dispose();
   }
 
   Future<void> _handleLogout() async {
     debugPrint('🚪 Logout');
+    final loggedOutToken = _jwt ?? html.window.localStorage[_kJwtKey];
+    await _clearServerSessionCookie();
     _clearSession();
+    _markLoggedOutToken(loggedOutToken);
+    _stripUrlToken();
     setState(() {
       _jwt = null;
       _email = 'User';
       _enabledApps = []; // NEW
+      _sessionPersisted = false;
+      _checkingSession = false;
     });
   }
 
   // UPDATED: role removed from callback
-  void _handleLoginSuccess(String jwt, String email, List<String> enabledApps) {
-    _saveSession(jwt, email, enabledApps);
+  void _handleLoginSuccess(
+    String jwt,
+    String email,
+    List<String> enabledApps,
+    bool rememberMe,
+  ) {
+    _log('RememberMe: login success callback rememberMe=$rememberMe');
+    if (rememberMe) {
+      _saveSession(jwt, email, enabledApps);
+    } else {
+      _log('RememberMe: token save skipped; clearing cookie/local storage');
+      _clearSession(); // ensure nothing persists
+      unawaited(_clearServerSessionCookie());
+    }
     if (mounted) {
       setState(() {
         _jwt = jwt;
         _email = email;
         _enabledApps = enabledApps; // NEW
+        _sessionPersisted = rememberMe;
+        _checkingSession = false;
       });
     }
   }
 
   @override
   Widget build(BuildContext context) {
+    if (_checkingSession) {
+      return const StartupSplash();
+    }
+
     if (_jwt == null || _jwt!.isEmpty) {
       return LoginPage(onLoginSuccess: _handleLoginSuccess);
     }
-    return DashboardPage(
+    return DeferredDashboardPage(
       jwt: _jwt!,
       email: _email,
       enabledApps: _enabledApps, // NEW
@@ -347,7 +680,12 @@ class _C {
 // LOGIN PAGE
 // ════════════════════════════════════════════════════════════════════════════
 class LoginPage extends StatefulWidget {
-  final void Function(String jwt, String email, List<String> enabledApps)?
+  final void Function(
+    String jwt,
+    String email,
+    List<String> enabledApps,
+    bool rememberMe,
+  )?
   onLoginSuccess;
 
   const LoginPage({super.key, this.onLoginSuccess});
@@ -355,6 +693,8 @@ class LoginPage extends StatefulWidget {
   @override
   State<LoginPage> createState() => _LoginPageState();
 }
+
+const _kEmployeeCodeKey = 'centralised_employee_code';
 
 class _LoginPageState extends State<LoginPage> with TickerProviderStateMixin {
   static const List<String> _empPrefixes = [
@@ -377,6 +717,7 @@ class _LoginPageState extends State<LoginPage> with TickerProviderStateMixin {
   final _passwordFocusNode = FocusNode();
   final _isLoading = ValueNotifier<bool>(false);
   bool _obscurePassword = true;
+  bool _rememberMe = true;
 
   String get _identifier {
     final num = _empNumberController.text.trim();
@@ -411,6 +752,61 @@ class _LoginPageState extends State<LoginPage> with TickerProviderStateMixin {
     super.dispose();
   }
 
+  @override
+  void initState() {
+    super.initState();
+
+    final savedCode = html.window.localStorage[_kEmployeeCodeKey];
+
+    if (savedCode != null && savedCode.isNotEmpty) {
+      final prefix = _empPrefixes.firstWhere(
+        (p) => savedCode.startsWith(p),
+        orElse: () => 'AG0000',
+      );
+
+      _selectedPrefix = prefix;
+      _empNumberController.text = savedCode.replaceFirst(prefix, '');
+    }
+  }
+
+  String _loginErrorMessage(Map<String, dynamic> data, int? status) {
+    final code = (data['errorCode'] ?? data['code'] ?? '').toString();
+    switch (code) {
+      case 'INVALID_PASSWORD':
+        return 'The password you entered is incorrect.';
+      case 'ACCOUNT_NOT_FOUND':
+        return 'No account was found for this employee code.';
+      case 'ACCOUNT_INACTIVE':
+        return 'Your account is inactive. Please contact the administrator.';
+      case 'PENDING_APPROVAL':
+        return 'Your account is awaiting administrator approval.';
+      case 'ACCOUNT_LOCKED':
+        return (data['error'] ?? data['message'] ?? '').toString().isNotEmpty
+            ? (data['error'] ?? data['message']).toString()
+            : 'Your account is locked. Please contact the administrator.';
+      case 'MISSING_CREDENTIALS':
+        return 'Please enter your employee code and password.';
+      case 'PASSWORD_NOT_SET':
+        return (data['message'] ?? data['error'] ?? 'Password setup is required.')
+            .toString();
+    }
+
+    final serverMessage = (data['error'] ?? data['message'] ?? '').toString();
+    if (serverMessage.isNotEmpty && serverMessage != 'Invalid credentials.') {
+      return serverMessage;
+    }
+    if (status == 401) {
+      return 'The password you entered is incorrect.';
+    }
+    return 'Something went wrong. Please try again.';
+  }
+
+  bool _requiresPasswordSetup(Map<String, dynamic> data) {
+    final code = (data['errorCode'] ?? data['code'] ?? '').toString();
+    final message = (data['error'] ?? data['message'] ?? '').toString();
+    return code == 'PASSWORD_NOT_SET' || message.contains('Password not set');
+  }
+
   Future<void> _login() async {
     if (_isLoading.value) return;
     final identifier = _identifier;
@@ -424,19 +820,24 @@ class _LoginPageState extends State<LoginPage> with TickerProviderStateMixin {
       return;
     }
     _isLoading.value = true;
+    _log('RememberMe: login submitted rememberMe=$_rememberMe');
     try {
-      final response = await http.post(
-        Uri.parse('${ApiConfig.baseUrl}/auth/login'),
-        headers: const {'Content-Type': 'application/json'},
-        body: json.encode({
+      final response = await html.HttpRequest.request(
+        '${ApiConfig.baseUrl}/auth/login',
+        method: 'POST',
+        requestHeaders: const {'Content-Type': 'application/json'},
+        sendData: json.encode({
           'email': identifier,
           'password': _passwordController.text.trim(),
+          'rememberMe': _rememberMe,
         }),
+        withCredentials: true,
       );
       if (!mounted) return;
       _isLoading.value = false;
-      final data = json.decode(response.body);
-      if (response.statusCode == 200) {
+      final data = json.decode(response.responseText ?? '{}')
+          as Map<String, dynamic>;
+      if (response.status == 200) {
         final jwt = data['token'] as String?;
         if (jwt == null) {
           _showError('Token missing');
@@ -456,33 +857,42 @@ class _LoginPageState extends State<LoginPage> with TickerProviderStateMixin {
             ? <String>[]
             : rawApps.split(',').map((s) => s.trim()).toList();
 
-        widget.onLoginSuccess?.call(jwt, email, enabledApps); // UPDATED
-      } else if (response.statusCode == 202) {
+        if (_rememberMe) {
+          html.window.localStorage[_kEmployeeCodeKey] = identifier;
+        }
+
+        _clearSession();
+
+        widget.onLoginSuccess?.call(
+          jwt,
+          email,
+          enabledApps,
+          _rememberMe,
+        ); // UPDATED
+      } else if (response.status == 202) {
         final requiresEmail = data['requiresEmail'] as bool? ?? false;
         final employeeCode = data['employeeCode'] as String? ?? identifier;
         if (requiresEmail) {
           _showEmailDialog(employeeCode);
         } else {
           final email = data['email'] as String? ?? '';
-          _navigateToOtpFlow(email, isNewEmployee: true);
+          _navigateToOtpFlow(email, isNewEmployee: true, otpAlreadySent: true);
         }
-      } else if (response.statusCode == 403) {
-        final msg = (data['error'] ?? data['message'] ?? '').toString();
+      } else if (response.status == 403) {
         final email = data['email'] as String? ?? '';
-        if (msg.contains('Password not set') ||
-            msg.contains('pending admin approval')) {
+        if (_requiresPasswordSetup(data)) {
           if (email.isNotEmpty) {
             _navigateToOtpFlow(email, isNewEmployee: true);
           } else {
-            _showError(msg);
+            _showError(_loginErrorMessage(data, response.status));
           }
         } else {
-          _showError(msg);
+          _showError(_loginErrorMessage(data, response.status));
         }
-      } else if (response.statusCode == 401) {
-        _showError('Invalid credentials.');
+      } else if (response.status == 401) {
+        _showError(_loginErrorMessage(data, response.status));
       } else {
-        _showError(data['error'] ?? data['message'] ?? 'Something went wrong.');
+        _showError(_loginErrorMessage(data, response.status));
       }
     } catch (e) {
       if (mounted) _isLoading.value = false;
@@ -490,12 +900,21 @@ class _LoginPageState extends State<LoginPage> with TickerProviderStateMixin {
     }
   }
 
-  void _navigateToOtpFlow(String email, {bool isNewEmployee = false}) {
+  Future<void> _navigateToOtpFlow(
+    String email, {
+    bool isNewEmployee = false,
+    bool otpAlreadySent = false,
+  }) async {
+    await forgot_flow.loadLibrary();
+    if (!mounted) return;
     Navigator.push(
       context,
       MaterialPageRoute(
-        builder: (_) =>
-            ForgotFlowPage(prefilledEmail: email, isNewEmployee: isNewEmployee),
+        builder: (_) => forgot_flow.ForgotFlowPage(
+          prefilledEmail: email,
+          isNewEmployee: isNewEmployee,
+          otpAlreadySent: otpAlreadySent,
+        ),
       ),
     );
   }
@@ -520,7 +939,7 @@ class _LoginPageState extends State<LoginPage> with TickerProviderStateMixin {
       );
       if (!mounted) return;
       if (response.statusCode == 200) {
-        _navigateToOtpFlow(email, isNewEmployee: true);
+        _navigateToOtpFlow(email, isNewEmployee: true, otpAlreadySent: true);
       } else {
         final data = json.decode(response.body);
         _showError(data['error'] ?? 'Failed to submit email.');
@@ -533,7 +952,7 @@ class _LoginPageState extends State<LoginPage> with TickerProviderStateMixin {
   void _showError(String message) {
     if (!mounted) return;
     final appState = MyApp.of(context);
-    final c = _C(appState?.isLight ?? false);
+    final c = _C(appState?.isLight ?? true);
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text(message, style: TextStyle(color: c.snackText)),
@@ -548,7 +967,7 @@ class _LoginPageState extends State<LoginPage> with TickerProviderStateMixin {
   @override
   Widget build(BuildContext context) {
     final appState = MyApp.of(context);
-    final isLight = appState?.isLight ?? false;
+    final isLight = appState?.isLight ?? true;
     final c = _C(isLight);
     final size = MediaQuery.of(context).size;
     final isMobile = size.width < 600;
@@ -659,7 +1078,7 @@ class _LoginPageState extends State<LoginPage> with TickerProviderStateMixin {
                   colors: [Color(0xFF6C63FF), Color(0xFF3ECFFF)],
                 ).createShader(b),
                 child: const Text(
-                  'Central',
+                  'OneApp',
                   style: TextStyle(
                     fontSize: 42,
                     fontWeight: FontWeight.w800,
@@ -676,52 +1095,6 @@ class _LoginPageState extends State<LoginPage> with TickerProviderStateMixin {
                   fontSize: 16,
                   color: c.textSecondary,
                   height: 1.6,
-                ),
-              ),
-              const SizedBox(height: 36),
-              ...[
-                ('Hiring & HR', Icons.work_rounded, const Color(0xFF0EA5E9)),
-                (
-                  'Travel & Logistics',
-                  Icons.flight_rounded,
-                  const Color(0xFF10B981),
-                ),
-                (
-                  'Email Contacts',
-                  Icons.mark_email_read_rounded,
-                  const Color(0xFFF59E0B),
-                ),
-                (
-                  'Calculations',
-                  Icons.calculate_rounded,
-                  const Color(0xFFEC4899),
-                ),
-              ].map(
-                (item) => Padding(
-                  padding: const EdgeInsets.only(bottom: 10),
-                  child: Row(
-                    children: [
-                      Container(
-                        width: 28,
-                        height: 28,
-                        decoration: BoxDecoration(
-                          color: item.$3.withOpacity(0.12),
-                          borderRadius: BorderRadius.circular(8),
-                          border: Border.all(color: item.$3.withOpacity(0.25)),
-                        ),
-                        child: Icon(item.$2, color: item.$3, size: 14),
-                      ),
-                      const SizedBox(width: 10),
-                      Text(
-                        item.$1,
-                        style: TextStyle(
-                          fontSize: 13.5,
-                          color: c.textSecondary,
-                          fontWeight: FontWeight.w500,
-                        ),
-                      ),
-                    ],
-                  ),
                 ),
               ),
             ],
@@ -786,7 +1159,7 @@ class _LoginPageState extends State<LoginPage> with TickerProviderStateMixin {
                     ),
                     const SizedBox(width: 10),
                     Text(
-                      'Central',
+                      'OneApp',
                       style: TextStyle(
                         fontSize: 22,
                         fontWeight: FontWeight.w800,
@@ -825,27 +1198,49 @@ class _LoginPageState extends State<LoginPage> with TickerProviderStateMixin {
               _buildPasswordField(c),
 
               const SizedBox(height: 10),
-              Align(
-                alignment: Alignment.centerRight,
-                child: TextButton(
-                  style: TextButton.styleFrom(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 4,
-                      vertical: 2,
-                    ),
-                    minimumSize: Size.zero,
-                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                  ),
-                  onPressed: _showForgotEmailDialog,
-                  child: Text(
-                    'Forgot password?',
-                    style: TextStyle(
-                      color: c.linkColor,
-                      fontSize: 13,
-                      fontWeight: FontWeight.w500,
+              Row(
+                children: [
+                  SizedBox(
+                    width: 22,
+                    height: 22,
+                    child: Checkbox(
+                      value: _rememberMe,
+                      activeColor: const Color(0xFF4f46e5),
+                      materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      onChanged: (value) {
+                        final next = value ?? true;
+                        _log('RememberMe: checkbox changed to $next');
+                        setState(() => _rememberMe = next);
+                      },
                     ),
                   ),
-                ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      'Remember me',
+                      style: TextStyle(fontSize: 13, color: c.textMuted),
+                    ),
+                  ),
+                  TextButton(
+                    style: TextButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 4,
+                        vertical: 2,
+                      ),
+                      minimumSize: Size.zero,
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    ),
+                    onPressed: _handleForgotPassword,
+                    child: Text(
+                      'Forgot password?',
+                      style: TextStyle(
+                        color: c.linkColor,
+                        fontSize: 13,
+                        fontWeight: FontWeight.w500,
+                      ),
+                    ),
+                  ),
+                ],
               ),
 
               const SizedBox(height: 22),
@@ -932,10 +1327,16 @@ class _LoginPageState extends State<LoginPage> with TickerProviderStateMixin {
                     minimumSize: Size.zero,
                     tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                   ),
-                  onPressed: () => Navigator.push(
-                    context,
-                    MaterialPageRoute(builder: (_) => const RegisterPage()),
-                  ),
+                  onPressed: () async {
+                    await register_flow.loadLibrary();
+                    if (!context.mounted) return;
+                    Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                        builder: (_) => register_flow.RegisterPage(),
+                      ),
+                    );
+                  },
                   child: RichText(
                     text: TextSpan(
                       style: TextStyle(fontSize: 13.5, color: c.registerMuted),
@@ -963,13 +1364,69 @@ class _LoginPageState extends State<LoginPage> with TickerProviderStateMixin {
   void _showForgotEmailDialog() {
     final emailCtrl = TextEditingController();
     final appState = MyApp.of(context);
-    final c = _C(appState?.isLight ?? false);
+    final c = _C(appState?.isLight ?? true);
 
     showDialog(
       context: context,
       barrierDismissible: false,
       builder: (ctx) => _buildForgotDialog(ctx, emailCtrl, c),
     );
+  }
+
+  Future<void> _handleForgotPassword() async {
+    final empNum = _empNumberController.text.trim();
+    if (empNum.isEmpty) {
+      _showForgotEmailDialog();
+      return;
+    }
+
+    final employeeCode = _identifier;
+    _isLoading.value = true;
+    try {
+      final response = await http.post(
+        Uri.parse('${ApiConfig.baseUrl}/auth/forgot-password-employee-code'),
+        headers: const {'Content-Type': 'application/json'},
+        body: json.encode({'employeeCode': employeeCode}),
+      );
+      if (!mounted) return;
+      _isLoading.value = false;
+
+      final data = response.body.isNotEmpty
+          ? json.decode(response.body) as Map<String, dynamic>
+          : <String, dynamic>{};
+
+      if (response.statusCode == 200) {
+        final email = (data['email'] ?? '').toString();
+        if (email.isEmpty) {
+          _showError('OTP sent, but email was not returned. Please try again.');
+          return;
+        }
+        final requiresAppAccess =
+            data['requiresAppAccess'] as bool? ??
+            data['isNewEmployee'] as bool? ??
+            false;
+        _navigateToOtpFlow(
+          email,
+          isNewEmployee: requiresAppAccess,
+          otpAlreadySent: true,
+        );
+        return;
+      }
+
+      if (response.statusCode == 202 &&
+          (data['requiresEmail'] as bool? ?? false)) {
+        final code = (data['employeeCode'] ?? employeeCode).toString();
+        _showEmailDialog(code);
+        return;
+      }
+
+      _showError(
+        (data['error'] ?? data['message'] ?? 'Unable to send OTP.').toString(),
+      );
+    } catch (e) {
+      if (mounted) _isLoading.value = false;
+      _showError('Connection error. Please try again.');
+    }
   }
 
   Widget _buildForgotDialog(
@@ -1238,6 +1695,8 @@ class _LoginPageState extends State<LoginPage> with TickerProviderStateMixin {
           child: Row(
             children: [
               Container(
+                height: 48,
+                padding: const EdgeInsets.symmetric(horizontal: 8),
                 decoration: BoxDecoration(
                   color: c.prefixBg,
                   borderRadius: const BorderRadius.only(
@@ -1246,33 +1705,39 @@ class _LoginPageState extends State<LoginPage> with TickerProviderStateMixin {
                   ),
                   border: Border(right: BorderSide(color: c.fieldBorder)),
                 ),
-                padding: const EdgeInsets.symmetric(horizontal: 10),
                 child: DropdownButtonHideUnderline(
                   child: DropdownButton<String>(
                     value: _selectedPrefix,
                     dropdownColor: c.dropdownBg,
+                    isDense: true,
+                    isExpanded: false,
+                    menuMaxHeight: 260,
+                    alignment: Alignment.center,
+                    icon: Icon(
+                      Icons.keyboard_arrow_down_rounded,
+                      color: c.textMuted,
+                      size: 18,
+                    ),
                     style: TextStyle(
                       color: c.prefixText,
                       fontSize: 13,
                       fontWeight: FontWeight.w700,
-                      letterSpacing: 0.3,
                     ),
-                    icon: Icon(
-                      Icons.expand_more_rounded,
-                      color: c.textMuted,
-                      size: 16,
-                    ),
-                    isDense: true,
-                    menuMaxHeight: 260,
-                    items: _empPrefixes
-                        .map((p) => DropdownMenuItem(value: p, child: Text(p)))
-                        .toList(),
+                    items: _empPrefixes.map((p) {
+                      return DropdownMenuItem<String>(
+                        value: p,
+                        child: Text(p, overflow: TextOverflow.ellipsis),
+                      );
+                    }).toList(),
                     onChanged: (val) {
-                      if (val != null) setState(() => _selectedPrefix = val);
+                      if (val != null) {
+                        setState(() => _selectedPrefix = val);
+                      }
                     },
                   ),
                 ),
               ),
+
               Expanded(
                 child: TextField(
                   controller: _empNumberController,
@@ -1292,52 +1757,16 @@ class _LoginPageState extends State<LoginPage> with TickerProviderStateMixin {
                     hintText: '1001',
                     hintStyle: TextStyle(color: c.textHint, fontSize: 14),
                     border: InputBorder.none,
+                    counterText: '',
                     contentPadding: const EdgeInsets.symmetric(
-                      vertical: 15,
+                      vertical: 14,
                       horizontal: 14,
                     ),
-                    counterText: '',
                   ),
                 ),
               ),
             ],
           ),
-        ),
-        const SizedBox(height: 6),
-        AnimatedSwitcher(
-          duration: const Duration(milliseconds: 200),
-          child: _empNumberController.text.trim().isNotEmpty
-              ? Row(
-                  key: ValueKey(_identifier),
-                  children: [
-                    Icon(Icons.badge_rounded, size: 12, color: c.previewGreen),
-                    const SizedBox(width: 5),
-                    Text(
-                      'Logging in as: $_identifier',
-                      style: TextStyle(
-                        fontSize: 11.5,
-                        color: c.previewGreen,
-                        fontWeight: FontWeight.w600,
-                        letterSpacing: 0.3,
-                      ),
-                    ),
-                  ],
-                )
-              : Row(
-                  key: const ValueKey('hint'),
-                  children: [
-                    Icon(
-                      Icons.info_outline_rounded,
-                      size: 12,
-                      color: c.hintColor,
-                    ),
-                    const SizedBox(width: 5),
-                    Text(
-                      'Select prefix · enter your number (e.g. 1001)',
-                      style: TextStyle(fontSize: 11.5, color: c.hintColor),
-                    ),
-                  ],
-                ),
         ),
       ],
     );
@@ -1518,7 +1947,7 @@ class _EmployeeEmailDialogState extends State<_EmployeeEmailDialog> {
   @override
   Widget build(BuildContext context) {
     final appState = MyApp.of(context);
-    final c = _C(appState?.isLight ?? false);
+    final c = _C(appState?.isLight ?? true);
 
     Color borderColor;
     Color bgColor;

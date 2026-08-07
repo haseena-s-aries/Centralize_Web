@@ -8,7 +8,7 @@ class ApiConfig {
 
   static String get baseUrl {
     return isProd
-        ? 'https://139.5.189.155:443' // 🔥 PRODUCTION
+        ? 'https://oneapps-api.aries-engg.com:443' // 🔥 PRODUCTION
         : 'https://localhost:7069'; // 🧪 LOCAL
   }
 
@@ -18,10 +18,9 @@ class ApiConfig {
         : 'http://localhost:8000';
   }
 
+  // Flutter Web URL (for redirect)
   static String get plasmaUrl {
-    return isProd
-        ? 'https://139.5.189.155:447'
-        : 'https://localhost:7261'; // ← change to your Plasma launchSettings port
+    return isProd ? 'https://139.5.189.155:448' : 'https://localhost:7261';
   }
 
   static String get padeyeUrl =>

@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'package:centraliseapp/ApiConfig.dart';
+import 'package:centraliseapp/role_options.dart';
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 
@@ -20,6 +21,7 @@ class _RegisterPageState extends State<RegisterPage> {
   final _fieldNameController = TextEditingController();
 
   bool _isLoading = false;
+  bool _showAppValidation = false;
 
   // ── Employee ID prefix list — easily extendable ────────────────────────────
   static const List<String> _empPrefixes = [
@@ -46,25 +48,77 @@ class _RegisterPageState extends State<RegisterPage> {
   }
 
   // ── Role list ──────────────────────────────────────────────────────────────
-  final List<String> roles = [
-    "User",
-    "Manager",
-    "Admin",
-    "Approver",
-    "HR",
-    "SeniorManagers",
-    "Traveladmin",
-    "IT Team",
-    "Analysis Team",
-    "Analysis User",
-    "Piping Team",
-    "Piping User",
-    "MarketingPerson",
-    "TechnicalPerson",
-    "CommercialPerson",
-    "DCC",
-  ];
-  String selectedRequestedRole = "User";
+  List<String> roles = appRoleOptions;
+  final Map<String, bool> _selectedApps = {
+    'hiring': false,
+    'travel': false,
+    'plasma_phase2': false,
+    'padeye': false,
+    'emailcontacts': false,
+    'developerdocs': false,
+    'visitingcard': false,
+    'itteam': false,
+  };
+  final Map<String, String?> _selectedAppRoles = {
+    'hiring': null,
+    'travel': null,
+    'plasma_phase2': null,
+    'padeye': null,
+    'emailcontacts': null,
+    'developerdocs': null,
+    'visitingcard': null,
+    'itteam': null,
+  };
+
+  static const _appDefinitions = {
+    'hiring': (1, 'Hiring App', Icons.work_rounded, Color(0xFF0EA5E9)),
+    'travel': (2, 'Travel App', Icons.flight_rounded, Color(0xFF10B981)),
+    'plasma_phase2': (3, 'Plasma', Icons.calendar_month_rounded, Color(0xFF16A34A)),
+    'padeye': (4, 'Calculations', Icons.calculate_rounded, Color(0xFFEC4899)),
+    'emailcontacts': (5, 'Email Extraction', Icons.mark_email_read_rounded, Color(0xFFF59E0B)),
+    'developerdocs': (6, 'Developer Docs', Icons.description_rounded, Color(0xFF7C6EF7)),
+    'visitingcard': (7, 'VisitingCard', Icons.badge_rounded, Color(0xFF14B8A6)),
+    'itteam': (8, 'IT Team', Icons.computer_rounded, Color(0xFF0891B2)),
+  };
+
+  bool get _hasSelectedApp => _selectedApps.values.any((selected) => selected);
+
+  bool get _hasRoleForEverySelectedApp => _selectedApps.entries
+      .where((entry) => entry.value)
+      .every((entry) => (_selectedAppRoles[entry.key] ?? '').trim().isNotEmpty);
+
+  bool get _isAppAccessValid => _hasSelectedApp && _hasRoleForEverySelectedApp;
+
+  bool get _requiredFieldsFilled =>
+      _emailController.text.trim().isNotEmpty &&
+      _usernameController.text.trim().isNotEmpty &&
+      _passwordController.text.isNotEmpty &&
+      _confirmPasswordController.text.isNotEmpty;
+
+  bool get _canRegister => !_isLoading && _requiredFieldsFilled && _isAppAccessValid;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadRoles();
+  }
+
+  Future<void> _loadRoles() async {
+    try {
+      final resp = await http.get(Uri.parse('${ApiConfig.baseUrl}/auth/roles'));
+      if (resp.statusCode == 200) {
+        final data = json.decode(resp.body);
+        if (data is List && mounted) {
+          final loaded = data
+              .map((r) => normalizeAppRole(r?.toString()))
+              .where((r) => appRoleOptions.contains(r))
+              .toSet()
+              .toList();
+          setState(() => roles = loaded.isEmpty ? appRoleOptions : loaded);
+        }
+      }
+    } catch (_) {}
+  }
 
   @override
   void dispose() {
@@ -86,6 +140,16 @@ class _RegisterPageState extends State<RegisterPage> {
         _passwordController.text.isEmpty ||
         _confirmPasswordController.text.isEmpty) {
       _showSnack("Please fill all required fields");
+      return;
+    }
+
+    if (!_isAppAccessValid) {
+      setState(() => _showAppValidation = true);
+      _showSnack(
+        !_hasSelectedApp
+            ? "Please select at least one application to continue."
+            : "Please select a role for every selected application.",
+      );
       return;
     }
 
@@ -147,6 +211,18 @@ class _RegisterPageState extends State<RegisterPage> {
     // ── 3. Start loading AFTER all guards pass ────────────────────────────
     setState(() => _isLoading = true);
 
+    final appAccessRequests = _selectedApps.entries
+        .where((entry) => entry.value)
+        .map((entry) {
+          final app = _appDefinitions[entry.key]!;
+          return {
+            'appId': app.$1,
+            'appKey': entry.key,
+            'requestedRole': _selectedAppRoles[entry.key],
+          };
+        })
+        .toList();
+
     final body = {
       'fullName': _fullNameController.text.trim(),
       'email': _emailController.text.trim(),
@@ -154,8 +230,8 @@ class _RegisterPageState extends State<RegisterPage> {
       'password': _passwordController.text,
       'confirmPassword': _confirmPasswordController.text,
       'employeeId': _fullEmployeeId,
-      'Department': _fieldNameController.text.trim(),
-      'requestedRole': selectedRequestedRole,
+      'fieldName': _fieldNameController.text.trim(),
+      'appAccessRequests': appAccessRequests,
     };
 
     try {
@@ -394,9 +470,9 @@ class _RegisterPageState extends State<RegisterPage> {
 
                     // ── Role dropdown ────────────────────────────────────
                     const SizedBox(height: 14),
-                    _buildLabel('Requested Role'),
+                    _buildLabel('Application Access *'),
                     const SizedBox(height: 6),
-                    _buildRoleDropdown(),
+                    _buildAppAccessSelector(),
 
                     // ── Password fields ──────────────────────────────────
                     const SizedBox(height: 14),
@@ -423,13 +499,16 @@ class _RegisterPageState extends State<RegisterPage> {
 
                     // ── Submit button ────────────────────────────────────
                     GestureDetector(
-                      onTap: _isLoading ? null : _register,
+                      onTap: _canRegister ? _register : () {
+                        setState(() => _showAppValidation = true);
+                        _register();
+                      },
                       child: AnimatedContainer(
                         duration: const Duration(milliseconds: 150),
                         padding: const EdgeInsets.symmetric(vertical: 15),
                         decoration: BoxDecoration(
                           gradient: LinearGradient(
-                            colors: _isLoading
+                            colors: !_canRegister
                                 ? [
                                     const Color(0xFF4f46e5).withOpacity(0.5),
                                     const Color(0xFF3b82f6).withOpacity(0.5),
@@ -638,42 +717,98 @@ class _RegisterPageState extends State<RegisterPage> {
   }
 
   // ── Role dropdown ──────────────────────────────────────────────────────────
-  Widget _buildRoleDropdown() {
-    return Container(
-      decoration: BoxDecoration(
-        color: Colors.white.withOpacity(0.06),
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: Colors.white.withOpacity(0.09)),
-      ),
-      padding: const EdgeInsets.symmetric(horizontal: 14),
-      child: DropdownButtonHideUnderline(
-        child: DropdownButton<String>(
-          value: selectedRequestedRole,
-          dropdownColor: const Color(0xFF1a1035),
-          isExpanded: true,
-          style: const TextStyle(
-            color: Colors.white,
-            fontSize: 14.5,
-            fontWeight: FontWeight.w500,
-          ),
-          icon: Icon(
-            Icons.expand_more_rounded,
-            color: Colors.white.withOpacity(0.35),
-            size: 18,
-          ),
-          menuMaxHeight: 280,
-          items: roles
-              .map(
-                (r) => DropdownMenuItem(
-                  value: r,
-                  child: Text(
-                    r,
-                    style: const TextStyle(color: Colors.white, fontSize: 14),
+  Widget _buildAppAccessSelector() {
+    return Column(
+      children: [
+        ..._appDefinitions.entries.map((entry) {
+          final appKey = entry.key;
+          final app = entry.value;
+          final selected = _selectedApps[appKey] == true;
+          final color = app.$4;
+          return Container(
+            margin: const EdgeInsets.only(bottom: 8),
+            decoration: BoxDecoration(
+              color: Colors.white.withOpacity(0.06),
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(
+                color: selected ? color.withOpacity(0.7) : Colors.white.withOpacity(0.09),
+              ),
+            ),
+            child: Column(
+              children: [
+                CheckboxListTile(
+                  value: selected,
+                  onChanged: _isLoading
+                      ? null
+                      : (value) => setState(() {
+                            _selectedApps[appKey] = value ?? false;
+                            if (value != true) _selectedAppRoles[appKey] = null;
+                          }),
+                  title: Row(
+                    children: [
+                      Icon(app.$3, color: color, size: 18),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          app.$2,
+                          style: const TextStyle(color: Colors.white, fontSize: 13.5, fontWeight: FontWeight.w600),
+                        ),
+                      ),
+                    ],
                   ),
+                  controlAffinity: ListTileControlAffinity.leading,
+                  activeColor: color,
+                  dense: true,
                 ),
-              )
-              .toList(),
-          onChanged: (v) => setState(() => selectedRequestedRole = v!),
+                if (selected)
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(14, 0, 14, 12),
+                    child: DropdownButtonFormField<String>(
+                      value: _selectedAppRoles[appKey],
+                      dropdownColor: const Color(0xFF1a1035),
+                      decoration: InputDecoration(
+                        labelText: 'Requested Role *',
+                        labelStyle: TextStyle(color: Colors.white.withOpacity(0.55), fontSize: 12),
+                        enabledBorder: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(10),
+                          borderSide: BorderSide(color: Colors.white.withOpacity(0.14)),
+                        ),
+                        focusedBorder: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(10),
+                          borderSide: BorderSide(color: color),
+                        ),
+                        contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                      ),
+                      style: const TextStyle(color: Colors.white, fontSize: 13.5),
+                      items: roles
+                          .map((role) => DropdownMenuItem(
+                                value: role,
+                                child: Text(role, style: const TextStyle(color: Colors.white)),
+                              ))
+                          .toList(),
+                      onChanged: _isLoading ? null : (value) => setState(() => _selectedAppRoles[appKey] = value),
+                    ),
+                  ),
+              ],
+            ),
+          );
+        }),
+        if (_showAppValidation && !_hasSelectedApp)
+          _inlineValidation('Please select at least one application to continue.'),
+        if (_showAppValidation && _hasSelectedApp && !_hasRoleForEverySelectedApp)
+          _inlineValidation('Please select a role for every selected application.'),
+      ],
+    );
+  }
+
+  Widget _inlineValidation(String message) {
+    return Padding(
+      padding: const EdgeInsets.only(top: 2),
+      child: Align(
+        alignment: Alignment.centerLeft,
+        child: Text(
+          message,
+          style: const TextStyle(color: Color(0xFFFCA5A5), fontSize: 12, fontWeight: FontWeight.w600),
         ),
       ),
     );
@@ -709,6 +844,7 @@ class _RegisterPageState extends State<RegisterPage> {
         controller: controller,
         obscureText: obscure,
         keyboardType: keyboardType,
+        onChanged: (_) => setState(() {}),
         style: const TextStyle(
           color: Colors.white,
           fontSize: 14.5,

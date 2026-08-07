@@ -2,6 +2,7 @@
 import 'dart:convert';
 import 'package:centraliseapp/ApiConfig.dart';
 import 'package:centraliseapp/admin_users_page.dart' as AppConfig;
+import 'package:centraliseapp/role_options.dart';
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 import 'config.dart';
@@ -20,65 +21,25 @@ class _AdminRegisterPageState extends State<AdminRegisterPage> {
   final _usernameController = TextEditingController();
   final _passwordController = TextEditingController();
   final _confirmPasswordController = TextEditingController();
-  final _employeeIdController = TextEditingController();
+
   final _fieldNameController = TextEditingController();
 
   bool _showPassword = false;
   bool _showConfirmPassword = false;
   bool _isLoading = false;
-  // String selectedRole = (user['isAdmin'] == true) ? 'Admin' : 'User';
-  final List<String> roles = [
-    "User",
-    "Manager",
-    "Admin",
-    "HR",
-    "Approver",
-    "Traveladmin",
-    "SeniorManager",
-    "IT Team",
-    "Analysis Team",
-    "Analysis User",
-    "Piping Team",
-    "Piping User",
-    "MarketingPerson",
-    "TechnicalPerson",
-    "CommercialPerson",
-    "DCC",
-  ];
+  final List<String> roles = appRoleOptions;
 
   // Role accent colors
   Color _roleColor(String role) {
     switch (role) {
       case 'Admin':
         return const Color(0xFF6366F1);
+      case 'Sr Manager':
+        return const Color(0xFF8B5CF6);
       case 'Manager':
         return const Color(0xFF0EA5E9);
-      case 'HR':
-        return const Color(0xFFEC4899);
-      case 'Approver':
+      case 'User':
         return const Color(0xFF10B981);
-      case 'Traveladmin':
-        return const Color(0xFF14B8A6);
-      case 'SeniorManager':
-        return const Color(0xFF8B5CF6);
-      case 'IT Team':
-        return const Color(0xFFF59E0B);
-      case 'Analysis Team':
-        return const Color(0xFF8B5CF6);
-      case 'Analysis User':
-        return const Color(0xFF7C3AED);
-      case 'Piping Team':
-        return const Color(0xFF0891B2);
-      case 'Piping User':
-        return const Color(0xFF06B6D4);
-      case 'MarketingPerson':
-        return const Color.fromARGB(255, 101, 110, 112);
-      case 'TechnicalPerson':
-        return const Color.fromARGB(255, 34, 87, 97);
-      case 'CommercialPerson':
-        return const Color.fromARGB(255, 13, 212, 6);
-      case 'DCC':
-        return const Color.fromARGB(255, 17, 33, 36);
       default:
         return const Color(0xFF6B7280);
     }
@@ -87,10 +48,11 @@ class _AdminRegisterPageState extends State<AdminRegisterPage> {
   final Map<String, bool> _appAccess = {
     'hiring': false,
     'travel': false,
-    'plasma': false,
+    'plasma_phase2': false,
     'padeye': false,
     'emailcontacts': false,
     'developerdocs': false,
+    'visitingcard': false,
     'centraladmin': false, // NEW — tick this to give admin panel access
   };
   @override
@@ -100,9 +62,32 @@ class _AdminRegisterPageState extends State<AdminRegisterPage> {
     _usernameController.dispose();
     _passwordController.dispose();
     _confirmPasswordController.dispose();
-    _employeeIdController.dispose();
+
     _fieldNameController.dispose();
     super.dispose();
+  }
+
+  static const List<String> _empPrefixes = [
+    'AG0000',
+    'AES',
+    'EC',
+    'EP',
+    'FC',
+    'FL',
+    'MV',
+    'PC',
+    'PT',
+    'ST',
+    'TC',
+    'TR',
+  ];
+
+  String _selectedPrefix = 'AG0000';
+  final _empNumberController = TextEditingController(); // number part only
+
+  String get _fullEmployeeId {
+    final num = _empNumberController.text.trim();
+    return num.isEmpty ? _selectedPrefix : '$_selectedPrefix$num';
   }
 
   Future<void> _registerUserAsAdmin() async {
@@ -112,7 +97,7 @@ class _AdminRegisterPageState extends State<AdminRegisterPage> {
       'username': _usernameController.text.trim(),
       'password': _passwordController.text,
       'confirmPassword': _confirmPasswordController.text,
-      'employeeId': _employeeIdController.text.trim(),
+      'employeeId': _fullEmployeeId,
       'fieldName': _fieldNameController.text.trim(),
       // NEW: send list of enabled app keys instead of role
       'enabledApps': _appAccess.entries
@@ -293,18 +278,20 @@ class _AdminRegisterPageState extends State<AdminRegisterPage> {
                 _SectionLabel(label: 'Employment Details'),
                 const SizedBox(height: 12),
                 _buildCard([
-                  _Field(
-                    controller: _employeeIdController,
-                    label: 'Employee ID',
-                    icon: Icons.numbers_rounded,
+                  _EmployeeIdPickerField(
+                    selectedPrefix: _selectedPrefix,
+                    prefixes: _empPrefixes,
+                    numberController: _empNumberController,
+                    onPrefixChanged: (val) =>
+                        setState(() => _selectedPrefix = val),
+                    onNumberChanged: () => setState(() {}),
                   ),
                   _Field(
                     controller: _fieldNameController,
                     label: 'Department',
                     icon: Icons.business_rounded,
-                    isLast: true, // ADD isLast: true here now
+                    isLast: true,
                   ),
-                  // REMOVE _RolePicker(...) — replaced below
                 ]),
 
                 const SizedBox(height: 20),
@@ -438,7 +425,7 @@ class _AdminRegisterPageState extends State<AdminRegisterPage> {
     final appLabels = {
       'hiring': ('Hiring App', Icons.work_rounded, const Color(0xFF0EA5E9)),
       'travel': ('Travel App', Icons.flight_rounded, const Color(0xFF10B981)),
-      'plasma': (
+      'plasma_phase2': (
         'Plasma',
         Icons.calendar_month_rounded,
         const Color(0xFF16A34A),
@@ -457,6 +444,11 @@ class _AdminRegisterPageState extends State<AdminRegisterPage> {
         'Developer Docs',
         Icons.description_rounded,
         const Color(0xFF7C6EF7),
+      ),
+      'visitingcard': (
+        'VisitingCard',
+        Icons.badge_rounded,
+        const Color(0xFF14B8A6),
       ),
       'centraladmin': (
         'Admin Panel',
@@ -659,6 +651,103 @@ class _Field extends StatelessWidget {
         if (!isLast)
           const Divider(height: 1, indent: 60, color: Color(0xFFF3F4F6)),
       ],
+    );
+  }
+}
+
+class _EmployeeIdPickerField extends StatelessWidget {
+  final String selectedPrefix;
+  final List<String> prefixes;
+  final TextEditingController numberController;
+  final ValueChanged<String> onPrefixChanged;
+  final VoidCallback onNumberChanged;
+
+  const _EmployeeIdPickerField({
+    required this.selectedPrefix,
+    required this.prefixes,
+    required this.numberController,
+    required this.onPrefixChanged,
+    required this.onNumberChanged,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Text(
+            'Employee ID',
+            style: TextStyle(
+              color: Color(0xFF9CA3AF),
+              fontSize: 12,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+          const SizedBox(height: 6),
+          Container(
+            decoration: BoxDecoration(
+              color: const Color(0xFFF3F4F6),
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(color: const Color(0xFFE5E7EB)),
+            ),
+            child: Row(
+              children: [
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 10),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFF6366F1).withOpacity(0.08),
+                    borderRadius: const BorderRadius.only(
+                      topLeft: Radius.circular(9),
+                      bottomLeft: Radius.circular(9),
+                    ),
+                    border: Border(
+                      right: BorderSide(color: const Color(0xFFE5E7EB)),
+                    ),
+                  ),
+                  child: DropdownButtonHideUnderline(
+                    child: DropdownButton<String>(
+                      value: selectedPrefix,
+                      isDense: true,
+                      style: const TextStyle(
+                        color: Color(0xFF4338CA),
+                        fontSize: 13,
+                        fontWeight: FontWeight.w700,
+                      ),
+                      icon: const Icon(Icons.expand_more_rounded, size: 16),
+                      items: prefixes
+                          .map(
+                            (p) => DropdownMenuItem(value: p, child: Text(p)),
+                          )
+                          .toList(),
+                      onChanged: (val) {
+                        if (val != null) onPrefixChanged(val);
+                      },
+                    ),
+                  ),
+                ),
+                Expanded(
+                  child: TextField(
+                    controller: numberController,
+                    keyboardType: TextInputType.number,
+                    onChanged: (_) => onNumberChanged(),
+                    style: const TextStyle(fontSize: 14.5),
+                    decoration: const InputDecoration(
+                      hintText: '1001',
+                      border: InputBorder.none,
+                      contentPadding: EdgeInsets.symmetric(
+                        vertical: 13,
+                        horizontal: 12,
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
     );
   }
 }

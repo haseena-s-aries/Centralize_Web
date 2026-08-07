@@ -1,6 +1,7 @@
 // lib/pending_users_page.dart
 import 'dart:convert';
 import 'package:centraliseapp/ApiConfig.dart';
+import 'package:centraliseapp/role_options.dart';
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 
@@ -16,60 +17,21 @@ class _PendingUsersPageState extends State<PendingUsersPage> {
   bool _loading = true;
   List<dynamic> _pendingUsers = [];
   String? _error;
-  final Map<int, String> _selectedRoles = {};
   final Map<int, bool> _processing = {};
   final Map<int, Map<String, bool>> _appAccess = {};
-  final List<String> roles = [
-    'User',
-    'Manager',
-    'Admin',
-    'HR',
-    'Approver',
-    'Traveladmin',
-    'SeniorManager',
-    'IT Team',
-    'Analysis Team',
-    'Analysis User',
-    'Piping Team',
-    'Piping User',
-    'MarketingPerson',
-    'TechnicalPerson',
-    'CommercialPerson',
-    'DCC',
-  ];
+  final Map<int, Map<String, String?>> _appRoles = {};
+  List<String> roles = appRoleOptions;
 
   Color _roleColor(String role) {
     switch (role) {
       case 'Admin':
         return const Color(0xFF6366F1);
+      case 'Sr Manager':
+        return const Color(0xFF8B5CF6);
       case 'Manager':
         return const Color(0xFF0EA5E9);
-      case 'HR':
-        return const Color(0xFFEC4899);
-      case 'Approver':
+      case 'User':
         return const Color(0xFF10B981);
-      case 'Traveladmin':
-        return const Color(0xFF14B8A6);
-      case 'SeniorManager':
-        return const Color(0xFF8B5CF6);
-      case 'IT Team':
-        return const Color(0xFFF59E0B);
-      case 'Analysis Team':
-        return const Color(0xFF8B5CF6);
-      case 'Analysis User':
-        return const Color(0xFF7C3AED);
-      case 'Piping Team':
-        return const Color(0xFF0891B2);
-      case 'Piping User':
-        return const Color(0xFF06B6D4);
-      case 'MarketingPerson':
-        return const Color.fromARGB(255, 7, 39, 44);
-      case 'TechnicalPerson':
-        return const Color.fromARGB(255, 6, 101, 116);
-      case 'CommercialPerson':
-        return const Color.fromARGB(255, 6, 212, 68);
-      case 'DCC':
-        return const Color.fromARGB(255, 221, 227, 228);
       default:
         return const Color(0xFF6B7280);
     }
@@ -84,7 +46,25 @@ class _PendingUsersPageState extends State<PendingUsersPage> {
   @override
   void initState() {
     super.initState();
+    _loadRoles();
     _loadPendingUsers();
+  }
+
+  Future<void> _loadRoles() async {
+    try {
+      final resp = await http.get(Uri.parse('${ApiConfig.baseUrl}/auth/roles'));
+      if (resp.statusCode == 200) {
+        final data = json.decode(resp.body);
+        if (data is List && mounted) {
+          final loaded = data
+              .map((r) => normalizeAppRole(r?.toString()))
+              .where((r) => appRoleOptions.contains(r))
+              .toSet()
+              .toList();
+          setState(() => roles = loaded.isEmpty ? appRoleOptions : loaded);
+        }
+      }
+    } catch (_) {}
   }
 
   Future<void> _loadPendingUsers() async {
@@ -106,21 +86,64 @@ class _PendingUsersPageState extends State<PendingUsersPage> {
         final users = json.decode(resp.body) as List<dynamic>;
 
         final newAppAccess = <int, Map<String, bool>>{};
+        final newAppRoles = <int, Map<String, String?>>{};
         for (final u in users) {
           // ← change _pendingUsers to users
           final userId = u['id'] as int;
-          final requestedApps = (u['requestedApps'] as String? ?? '');
-          final requested = requestedApps.isEmpty
-              ? <String>[]
-              : requestedApps.split(',').map((s) => s.trim()).toList();
+          final requestRows = (u['appAccessRequests'] as List?) ?? const [];
+          final requested = requestRows
+              .map((r) => (r['appKey'] ?? '').toString().trim())
+              .where((key) => key.isNotEmpty)
+              .toList();
+          final roleByApp = <String, String?>{};
+          for (final row in requestRows) {
+            final appKey = (row['appKey'] ?? '').toString().trim();
+            if (appKey.isNotEmpty) {
+              roleByApp[appKey] = (row['requestedRole'] ?? 'User').toString();
+            }
+          }
 
           newAppAccess[userId] = {
             'hiring': requested.contains('hiring'),
             'travel': requested.contains('travel'),
-            'plasma': requested.contains('plasma'),
+            'plasma_phase2': requested.contains('plasma_phase2'),
             'padeye': requested.contains('padeye'),
             'emailcontacts': requested.contains('emailcontacts'),
             'developerdocs': requested.contains('developerdocs'),
+            'visitingcard': requested.contains('visitingcard'),
+            'itteam': requested.contains('itteam'), // ✅ ADD
+          };
+          newAppRoles[userId] = {
+            'hiring': roleByApp['hiring'],
+            'travel': roleByApp['travel'],
+            'plasma_phase2': roleByApp['plasma_phase2'],
+            'padeye': roleByApp['padeye'],
+            'emailcontacts': roleByApp['emailcontacts'],
+            'developerdocs': roleByApp['developerdocs'],
+            'visitingcard': roleByApp['visitingcard'],
+            'itteam': roleByApp['itteam'],
+          };
+        }
+
+        for (final u in users) {
+          final userId = u['id'] as int;
+          final requestRows = (u['appAccessRequests'] as List?) ?? const [];
+          final roleByApp = <String, String?>{};
+          for (final row in requestRows) {
+            final appKey = (row['appKey'] ?? '').toString().trim();
+            if (appKey.isNotEmpty) {
+              roleByApp[appKey] = (row['requestedRole'] ?? 'User').toString();
+            }
+          }
+          newAppRoles[userId] = {
+            'hiring': roleByApp['hiring'],
+            'travel': roleByApp['travel'],
+            'plasma_phase2': roleByApp['plasma_phase2'],
+            'padeye': roleByApp['padeye'],
+            'emailcontacts': roleByApp['emailcontacts'],
+            'developerdocs': roleByApp['developerdocs'],
+            'visitingcard': roleByApp['visitingcard'],
+            'itteam': roleByApp['itteam'],
           };
         }
 
@@ -128,6 +151,8 @@ class _PendingUsersPageState extends State<PendingUsersPage> {
           _pendingUsers = users;
           _appAccess.clear();
           _appAccess.addAll(newAppAccess);
+          _appRoles.clear();
+          _appRoles.addAll(newAppRoles);
           _loading = false;
         });
       } else {
@@ -147,10 +172,23 @@ class _PendingUsersPageState extends State<PendingUsersPage> {
   Map<String, bool> _defaultAppAccess() => {
     'hiring': false,
     'travel': false,
-    'plasma': false,
+    'plasma_phase2': false,
     'padeye': false,
     'emailcontacts': false,
     'developerdocs': false,
+    'visitingcard': false,
+    'itteam': false, // ✅ ADD
+  };
+
+  Map<String, String?> _defaultAppRoles() => {
+    'hiring': null,
+    'travel': null,
+    'plasma_phase2': null,
+    'padeye': null,
+    'emailcontacts': null,
+    'developerdocs': null,
+    'visitingcard': null,
+    'itteam': null,
   };
 
   Future<void> _approveUser(int id) async {
@@ -162,6 +200,38 @@ class _PendingUsersPageState extends State<PendingUsersPage> {
         .map((e) => e.key)
         .toList();
 
+    if (enabledApps.isEmpty) {
+      setState(() => _processing.remove(id));
+      _showToast('Please select at least one application to continue.', success: false);
+      return;
+    }
+
+    final roleMap = _appRoles[id] ?? _defaultAppRoles();
+    if (enabledApps.any((appKey) => (roleMap[appKey] ?? '').trim().isEmpty)) {
+      setState(() => _processing.remove(id));
+      _showToast('Please select a role for every selected application.', success: false);
+      return;
+    }
+
+    const appIds = {
+      'hiring': 1,
+      'travel': 2,
+      'plasma_phase2': 3,
+      'padeye': 4,
+      'emailcontacts': 5,
+      'developerdocs': 6,
+      'visitingcard': 7,
+      'itteam': 8,
+    };
+
+    final appAccessRequests = enabledApps
+        .map((appKey) => {
+              'appId': appIds[appKey],
+              'appKey': appKey,
+              'requestedRole': roleMap[appKey],
+            })
+        .toList();
+
     final resp = await http.post(
       Uri.parse('${ApiConfig.baseUrl}/auth/users/$id/approve'),
       headers: {
@@ -169,7 +239,7 @@ class _PendingUsersPageState extends State<PendingUsersPage> {
         'Accept': 'application/json',
         'Content-Type': 'application/json',
       },
-      body: jsonEncode({'enabledApps': enabledApps}),
+      body: jsonEncode({'appAccessRequests': appAccessRequests}),
     );
     setState(() => _processing.remove(id));
     if (resp.statusCode == 200) {
@@ -339,7 +409,11 @@ class _PendingUsersPageState extends State<PendingUsersPage> {
   static const _appLabels = {
     'hiring': ('Hiring App', Icons.work_rounded, Color(0xFF0EA5E9)),
     'travel': ('Travel App', Icons.flight_rounded, Color(0xFF10B981)),
-    'plasma': ('Plasma', Icons.calendar_month_rounded, Color(0xFF16A34A)),
+    'plasma_phase2': (
+      'Plasma',
+      Icons.calendar_month_rounded,
+      Color(0xFF16A34A),
+    ),
     'padeye': ('Calculations', Icons.calculate_rounded, Color(0xFFEC4899)),
     'emailcontacts': (
       'Email Extraction',
@@ -351,6 +425,12 @@ class _PendingUsersPageState extends State<PendingUsersPage> {
       Icons.description_rounded,
       Color(0xFF7C6EF7),
     ),
+    'visitingcard': (
+      'VisitingCard',
+      Icons.badge_rounded,
+      Color(0xFF14B8A6),
+    ),
+    'itteam': ('IT Team', Icons.computer_rounded, Color(0xFF0891B2)), // ✅ ADD
   };
 
   Widget _buildAppAccessTiles(int userId, Map<String, bool> userApps) {
@@ -383,8 +463,11 @@ class _PendingUsersPageState extends State<PendingUsersPage> {
                 children: [
                   CheckboxListTile(
                     value: entry.value,
-                    onChanged: (v) =>
-                        setState(() => _appAccess[userId]![entry.key] = v!),
+                    onChanged: (v) => setState(() {
+                      _appAccess[userId]![entry.key] = v!;
+                      _appRoles.putIfAbsent(userId, _defaultAppRoles);
+                      if (!v) _appRoles[userId]![entry.key] = null;
+                    }),
                     title: Row(
                       children: [
                         Container(
@@ -415,6 +498,26 @@ class _PendingUsersPageState extends State<PendingUsersPage> {
                     contentPadding: const EdgeInsets.symmetric(horizontal: 8),
                     dense: true,
                   ),
+                  if (entry.value)
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+                      child: DropdownButtonFormField<String>(
+                        value: (_appRoles[userId] ?? _defaultAppRoles())[entry.key],
+                        decoration: InputDecoration(
+                          labelText: 'Approval Role *',
+                          isDense: true,
+                          border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+                          contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                        ),
+                        items: roles
+                            .map((role) => DropdownMenuItem(value: role, child: Text(role)))
+                            .toList(),
+                        onChanged: (role) => setState(() {
+                          _appRoles.putIfAbsent(userId, _defaultAppRoles);
+                          _appRoles[userId]![entry.key] = role;
+                        }),
+                      ),
+                    ),
                   if (!isLast)
                     const Divider(
                       height: 1,
@@ -533,8 +636,6 @@ class _PendingUsersPageState extends State<PendingUsersPage> {
                         final userId = u['id'] as int;
                         final name = (u['fullName'] ?? 'Unknown').toString();
                         final email = (u['email'] ?? '').toString();
-                        final requestedRole = (u['requestedRole'] ?? 'User')
-                            .toString();
                         final isProcessing = _processing[userId] == true;
 
                         _appAccess.putIfAbsent(
@@ -605,25 +706,6 @@ class _PendingUsersPageState extends State<PendingUsersPage> {
                                             ),
                                           ),
                                         ],
-                                      ),
-                                    ),
-                                    // Requested role badge
-                                    Container(
-                                      padding: const EdgeInsets.symmetric(
-                                        horizontal: 10,
-                                        vertical: 4,
-                                      ),
-                                      decoration: BoxDecoration(
-                                        color: const Color(0xFFFFF7ED),
-                                        borderRadius: BorderRadius.circular(20),
-                                      ),
-                                      child: Text(
-                                        'Requested: $requestedRole',
-                                        style: const TextStyle(
-                                          fontSize: 10,
-                                          fontWeight: FontWeight.w600,
-                                          color: Color(0xFFB45309),
-                                        ),
                                       ),
                                     ),
                                   ],

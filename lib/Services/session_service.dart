@@ -6,6 +6,8 @@ class SessionService {
   static const _kJwtKey = 'centralised_jwt';
   static const _kRoleKey = 'centralised_role';
   static const _kEmailKey = 'centralised_email';
+  static const _kRememberMeKey = 'centralised_remember_me';
+  static const _legacyRememberKeys = ['remember_me', 'rememberMe', 'isRememberMe'];
 
   // ── Save session ──────────────────────────────────────────────
   static void saveSession({
@@ -13,6 +15,10 @@ class SessionService {
     required String role,
     required String email,
   }) {
+    html.window.localStorage[_kRememberMeKey] = 'true';
+    for (final key in _legacyRememberKeys) {
+      html.window.localStorage.remove(key);
+    }
     html.window.localStorage[_kJwtKey] = jwt;
     html.window.localStorage[_kRoleKey] = role;
     html.window.localStorage[_kEmailKey] = email;
@@ -20,6 +26,11 @@ class SessionService {
 
   // ── Load session (null if missing or expired) ─────────────────
   static Map<String, String>? loadSession() {
+    if (html.window.localStorage[_kRememberMeKey] != 'true') {
+      clearSession();
+      return null;
+    }
+
     final jwt = html.window.localStorage[_kJwtKey];
     final role = html.window.localStorage[_kRoleKey];
     final email = html.window.localStorage[_kEmailKey];
@@ -39,10 +50,17 @@ class SessionService {
     html.window.localStorage.remove(_kJwtKey);
     html.window.localStorage.remove(_kRoleKey);
     html.window.localStorage.remove(_kEmailKey);
+    html.window.localStorage.remove(_kRememberMeKey);
+    for (final key in _legacyRememberKeys) {
+      html.window.localStorage.remove(key);
+    }
   }
 
   // ── Getters ───────────────────────────────────────────────────
-  static String? getToken() => html.window.localStorage[_kJwtKey];
+  static String? getToken() {
+    if (html.window.localStorage[_kRememberMeKey] != 'true') return null;
+    return html.window.localStorage[_kJwtKey];
+  }
   static String? getRole() => html.window.localStorage[_kRoleKey];
   static String? getEmail() => html.window.localStorage[_kEmailKey];
 

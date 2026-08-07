@@ -92,7 +92,7 @@ class _DevDocsPageState extends State<DevDocsPage> {
       }
     } catch (e) {
       setState(() {
-        _error = 'Network error: $e';
+        _error = 'Unable to load developer documents. Please check your connection and try again.';
         _loading = false;
       });
     }

@@ -2,6 +2,7 @@
 import 'dart:convert';
 import 'dart:ui';
 import 'package:centraliseapp/ApiConfig.dart';
+import 'package:centraliseapp/role_options.dart';
 
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
@@ -12,8 +13,10 @@ class ForgotFlowPage extends StatefulWidget {
     super.key,
     this.prefilledEmail,
     this.isNewEmployee = false,
+    this.otpAlreadySent = false,
   });
   final bool isNewEmployee;
+  final bool otpAlreadySent;
   @override
   State<ForgotFlowPage> createState() => _ForgotFlowPageState();
 }
@@ -33,6 +36,7 @@ class _ForgotFlowPageState extends State<ForgotFlowPage>
   bool _otpVerified = false;
 
   String _email = '';
+  List<String> _roles = appRoleOptions;
 
   late final AnimationController _animController;
   late final Animation<double> _scaleAnim;
@@ -57,10 +61,32 @@ class _ForgotFlowPageState extends State<ForgotFlowPage>
     if (widget.prefilledEmail != null && widget.prefilledEmail!.isNotEmpty) {
       _email = widget.prefilledEmail!;
       _emailCtrl.text = widget.prefilledEmail!;
-      WidgetsBinding.instance.addPostFrameCallback((_) => _sendOtp());
+      if (widget.otpAlreadySent) {
+        _otpSent = true;
+      } else {
+        WidgetsBinding.instance.addPostFrameCallback((_) => _sendOtp());
+      }
     }
+    _loadRoles();
     // If no prefilledEmail → user came directly via "Forgot password?"
     // Email field is empty, user types it and clicks Send OTP manually
+  }
+
+  Future<void> _loadRoles() async {
+    try {
+      final resp = await http.get(Uri.parse('${ApiConfig.baseUrl}/auth/roles'));
+      if (resp.statusCode == 200) {
+        final data = json.decode(resp.body);
+        if (data is List && mounted) {
+          final loaded = data
+              .map((r) => normalizeAppRole(r?.toString()))
+              .where((r) => appRoleOptions.contains(r))
+              .toSet()
+              .toList();
+          setState(() => _roles = loaded.isEmpty ? appRoleOptions : loaded);
+        }
+      }
+    } catch (_) {}
   }
 
   @override
@@ -77,16 +103,35 @@ class _ForgotFlowPageState extends State<ForgotFlowPage>
     final Map<String, bool> appAccess = {
       'hiring': false,
       'travel': false,
-      'plasma': false,
+      'plasma_phase2': false,
       'padeye': false,
       'emailcontacts': false,
       'developerdocs': false,
+      'visitingcard': false,
+      'itteam': false,
+    };
+    final Map<String, String?> appRoles = {
+      for (final key in appAccess.keys) key: null,
+    };
+    const appIds = {
+      'hiring': 1,
+      'travel': 2,
+      'plasma_phase2': 3,
+      'padeye': 4,
+      'emailcontacts': 5,
+      'developerdocs': 6,
+      'visitingcard': 7,
+      'itteam': 8,
     };
 
     const appLabels = {
       'hiring': ('Hiring App', Icons.work_rounded, Color(0xFF0EA5E9)),
       'travel': ('Travel App', Icons.flight_rounded, Color(0xFF10B981)),
-      'plasma': ('Plasma', Icons.calendar_month_rounded, Color(0xFF16A34A)),
+      'plasma_phase2': (
+        'Plasma',
+        Icons.calendar_month_rounded,
+        Color(0xFF16A34A),
+      ),
       'padeye': ('Calculations', Icons.calculate_rounded, Color(0xFFEC4899)),
       'emailcontacts': (
         'Email Extraction',
@@ -98,33 +143,74 @@ class _ForgotFlowPageState extends State<ForgotFlowPage>
         Icons.description_rounded,
         Color(0xFF7C6EF7),
       ),
+      'visitingcard': (
+        'VisitingCard',
+        Icons.badge_rounded,
+        Color(0xFF14B8A6),
+      ),
+      'itteam': ('IT Team', Icons.computer_rounded, Color(0xFF0891B2)),
     };
+    String? validationMessage;
+
+    Future<void> submitSelected(
+      BuildContext dialogContext,
+      StateSetter setDialogState,
+    ) async {
+      final selectedApps = appAccess.entries
+          .where((entry) => entry.value)
+          .map((entry) => entry.key)
+          .toList();
+      if (selectedApps.isEmpty) {
+        setDialogState(() {
+          validationMessage =
+              'Please select at least one application to continue.';
+        });
+        return;
+      }
+      if (selectedApps.any(
+        (appKey) => (appRoles[appKey] ?? '').trim().isEmpty,
+      )) {
+        setDialogState(() {
+          validationMessage =
+              'Please select a role for every selected application.';
+        });
+        return;
+      }
+      Navigator.pop(dialogContext);
+      await _submitAppRequest(email, appAccess, appRoles, appIds);
+    }
 
     showDialog(
       context: context,
       barrierDismissible: false,
       builder: (_) => StatefulBuilder(
-        builder: (ctx, setDialogState) => Dialog(
-          backgroundColor: Colors.transparent,
-          child: Container(
-            width: 460,
-            constraints: const BoxConstraints(maxHeight: 600),
-            padding: const EdgeInsets.all(28),
-            decoration: BoxDecoration(
-              color: Colors.white,
-              borderRadius: BorderRadius.circular(20),
-              boxShadow: [
-                BoxShadow(
-                  color: Colors.black.withOpacity(0.15),
-                  blurRadius: 40,
-                  offset: const Offset(0, 16),
-                ),
-              ],
-            ),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
+        builder: (ctx, setDialogState) {
+          final viewportHeight = MediaQuery.of(ctx).size.height;
+          final dialogHeight =
+              (viewportHeight - 48).clamp(420.0, 620.0).toDouble();
+
+          return Dialog(
+            backgroundColor: Colors.transparent,
+            child: Container(
+              width: 460,
+              height: dialogHeight,
+              constraints: const BoxConstraints(maxWidth: 460),
+              padding: const EdgeInsets.all(28),
+              decoration: BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(20),
+                boxShadow: [
+                  BoxShadow(
+                    color: Colors.black.withOpacity(0.15),
+                    blurRadius: 40,
+                    offset: const Offset(0, 16),
+                  ),
+                ],
+              ),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
                 // Header
                 Row(
                   children: [
@@ -203,144 +289,150 @@ class _ForgotFlowPageState extends State<ForgotFlowPage>
                 ),
                 const SizedBox(height: 16),
                 // Checkboxes
-                Container(
-                  decoration: BoxDecoration(
-                    color: const Color(0xFFF8F9FC),
-                    borderRadius: BorderRadius.circular(12),
-                    border: Border.all(color: const Color(0xFFEEF0F6)),
-                  ),
-                  child: Column(
-                    children: appAccess.entries.map((entry) {
-                      final info = appLabels[entry.key]!;
-                      final isLast = entry.key == appAccess.keys.last;
-                      return Column(
-                        children: [
-                          CheckboxListTile(
-                            value: entry.value,
-                            onChanged: (v) =>
-                                setDialogState(() => appAccess[entry.key] = v!),
-                            title: Row(
-                              children: [
-                                Container(
-                                  width: 26,
-                                  height: 26,
-                                  decoration: BoxDecoration(
-                                    color: info.$3.withOpacity(0.12),
-                                    borderRadius: BorderRadius.circular(7),
-                                    border: Border.all(
-                                      color: info.$3.withOpacity(0.25),
+                Expanded(
+                  child: SingleChildScrollView(
+                    child: Container(
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFF8F9FC),
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(color: const Color(0xFFEEF0F6)),
+                      ),
+                      child: Column(
+                        children: appAccess.entries.map((entry) {
+                          final info = appLabels[entry.key]!;
+                          final isLast = entry.key == appAccess.keys.last;
+                          return Column(
+                            children: [
+                              CheckboxListTile(
+                                value: entry.value,
+                                onChanged: (v) => setDialogState(() {
+                                  validationMessage = null;
+                                  appAccess[entry.key] = v!;
+                                  if (!v) appRoles[entry.key] = null;
+                                }),
+                                title: Row(
+                                  children: [
+                                    Container(
+                                      width: 26,
+                                      height: 26,
+                                      decoration: BoxDecoration(
+                                        color: info.$3.withOpacity(0.12),
+                                        borderRadius: BorderRadius.circular(7),
+                                        border: Border.all(
+                                          color: info.$3.withOpacity(0.25),
+                                        ),
+                                      ),
+                                      child: Icon(
+                                        info.$2,
+                                        size: 13,
+                                        color: info.$3,
+                                      ),
                                     ),
+                                    const SizedBox(width: 9),
+                                    Expanded(
+                                      child: Text(
+                                        info.$1,
+                                        style: const TextStyle(
+                                          fontSize: 13,
+                                          fontWeight: FontWeight.w500,
+                                          color: Color(0xFF111827),
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                                controlAffinity: ListTileControlAffinity.leading,
+                                activeColor: info.$3,
+                                contentPadding: const EdgeInsets.symmetric(
+                                  horizontal: 8,
+                                ),
+                                dense: true,
+                              ),
+                              if (entry.value)
+                                Padding(
+                                  padding: const EdgeInsets.fromLTRB(
+                                    16,
+                                    0,
+                                    16,
+                                    12,
                                   ),
-                                  child: Icon(
-                                    info.$2,
-                                    size: 13,
-                                    color: info.$3,
+                                  child: DropdownButtonFormField<String>(
+                                    value: appRoles[entry.key],
+                                    decoration: InputDecoration(
+                                      labelText: 'Requested Role *',
+                                      isDense: true,
+                                      border: OutlineInputBorder(
+                                        borderRadius: BorderRadius.circular(10),
+                                      ),
+                                      contentPadding:
+                                          const EdgeInsets.symmetric(
+                                        horizontal: 12,
+                                        vertical: 10,
+                                      ),
+                                    ),
+                                    items: _roles
+                                        .map(
+                                          (role) => DropdownMenuItem(
+                                            value: role,
+                                            child: Text(role),
+                                          ),
+                                        )
+                                        .toList(),
+                                    onChanged: (role) => setDialogState(() {
+                                      validationMessage = null;
+                                      appRoles[entry.key] = role;
+                                    }),
                                   ),
                                 ),
-                                const SizedBox(width: 9),
-                                Text(
-                                  info.$1,
-                                  style: const TextStyle(
-                                    fontSize: 13,
-                                    fontWeight: FontWeight.w500,
-                                    color: Color(0xFF111827),
-                                  ),
+                              if (!isLast)
+                                const Divider(
+                                  height: 1,
+                                  indent: 12,
+                                  color: Color(0xFFEEF0F6),
                                 ),
-                              ],
-                            ),
-                            controlAffinity: ListTileControlAffinity.leading,
-                            activeColor: info.$3,
-                            contentPadding: const EdgeInsets.symmetric(
-                              horizontal: 8,
-                            ),
-                            dense: true,
-                          ),
-                          if (!isLast)
-                            const Divider(
-                              height: 1,
-                              indent: 12,
-                              color: Color(0xFFEEF0F6),
-                            ),
-                        ],
-                      );
-                    }).toList(),
+                            ],
+                          );
+                        }).toList(),
+                      ),
+                    ),
                   ),
                 ),
                 const SizedBox(height: 20),
+                if (validationMessage != null) ...[
+                  Text(
+                    validationMessage!,
+                    style: const TextStyle(
+                      color: Color(0xFFEF4444),
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                ],
                 // Buttons
                 Row(
                   children: [
-                    // Skip
                     Expanded(
-                      child: GestureDetector(
-                        onTap: () {
-                          Navigator.pop(ctx);
-                          _showSuccessAndGoToLogin();
-                        },
-                        child: Container(
-                          height: 46,
-                          decoration: BoxDecoration(
-                            color: const Color(0xFFF3F4F6),
-                            borderRadius: BorderRadius.circular(11),
-                          ),
-                          child: const Center(
-                            child: Text(
-                              'Skip',
-                              style: TextStyle(
-                                fontWeight: FontWeight.w600,
-                                color: Color(0xFF6B7280),
-                                fontSize: 13.5,
-                              ),
+                      child: SizedBox(
+                        height: 46,
+                        child: ElevatedButton.icon(
+                          onPressed: () => submitSelected(ctx, setDialogState),
+                          icon: const Icon(Icons.send_rounded, size: 15),
+                          label: const Text(
+                            'Submit Request',
+                            style: TextStyle(
+                              fontWeight: FontWeight.w700,
+                              fontSize: 13.5,
                             ),
                           ),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 10),
-                    // Submit
-                    Expanded(
-                      flex: 2,
-                      child: GestureDetector(
-                        onTap: () async {
-                          Navigator.pop(ctx);
-                          await _submitAppRequest(email, appAccess);
-                        },
-                        child: Container(
-                          height: 46,
-                          decoration: BoxDecoration(
-                            gradient: const LinearGradient(
-                              colors: [Color(0xFF6366F1), Color(0xFF8B5CF6)],
-                            ),
-                            borderRadius: BorderRadius.circular(11),
-                            boxShadow: [
-                              BoxShadow(
-                                color: const Color(
-                                  0xFF6366F1,
-                                ).withOpacity(0.35),
-                                blurRadius: 10,
-                                offset: const Offset(0, 4),
-                              ),
-                            ],
-                          ),
-                          child: const Center(
-                            child: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Icon(
-                                  Icons.send_rounded,
-                                  color: Colors.white,
-                                  size: 15,
-                                ),
-                                SizedBox(width: 8),
-                                Text(
-                                  'Submit Request',
-                                  style: TextStyle(
-                                    color: Colors.white,
-                                    fontWeight: FontWeight.w700,
-                                    fontSize: 13.5,
-                                  ),
-                                ),
-                              ],
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: const Color(0xFF6366F1),
+                            foregroundColor: Colors.white,
+                            elevation: 6,
+                            shadowColor:
+                                const Color(0xFF6366F1).withOpacity(0.35),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(11),
                             ),
                           ),
                         ),
@@ -348,10 +440,11 @@ class _ForgotFlowPageState extends State<ForgotFlowPage>
                     ),
                   ],
                 ),
-              ],
+                ],
+              ),
             ),
-          ),
-        ),
+          );
+        },
       ),
     );
   }
@@ -359,21 +452,74 @@ class _ForgotFlowPageState extends State<ForgotFlowPage>
   Future<void> _submitAppRequest(
     String email,
     Map<String, bool> appAccess,
+    Map<String, String?> appRoles,
+    Map<String, int> appIds,
   ) async {
-    final enabledApps = appAccess.entries
+    final selectedApps = appAccess.entries
         .where((e) => e.value)
         .map((e) => e.key)
         .toList();
 
+    if (selectedApps.isEmpty) {
+      await _showGlassMessage(
+        title: 'Select App',
+        message: 'Please select at least one application to continue.',
+        success: false,
+      );
+      _showAppAccessRequestDialog(email);
+      return;
+    }
+
+    if (selectedApps.any((appKey) => (appRoles[appKey] ?? '').trim().isEmpty)) {
+      await _showGlassMessage(
+        title: 'Select Role',
+        message: 'Please select a role for every selected application.',
+        success: false,
+      );
+      _showAppAccessRequestDialog(email);
+      return;
+    }
+
+    final appAccessRequests = selectedApps
+        .map((appKey) => {
+              'appId': appIds[appKey],
+              'appKey': appKey,
+              'requestedRole': appRoles[appKey],
+            })
+        .toList();
+
     try {
-      await http.post(
+      final resp = await http.post(
         Uri.parse('${ApiConfig.baseUrl}/auth/request-apps'),
         headers: const {'Content-Type': 'application/json'},
-        body: json.encode({'email': email, 'requestedApps': enabledApps}),
+        body: json.encode({'email': email, 'appAccessRequests': appAccessRequests}),
       );
-    } catch (_) {}
 
-    // Always navigate to login regardless of result
+      if (resp.statusCode != 200) {
+        String msg = 'Failed to submit app request.';
+        try {
+          final body = json.decode(resp.body);
+          msg = body['error'] ?? body['message'] ?? msg;
+        } catch (_) {}
+        await _showGlassMessage(title: 'Request Failed', message: msg, success: false);
+        _showAppAccessRequestDialog(email);
+        return;
+      }
+    } catch (e) {
+      await _showGlassMessage(
+        title: 'Connection Error',
+        message: 'Unable to submit the request. Please check your connection and try again.',
+        success: false,
+      );
+      _showAppAccessRequestDialog(email);
+      return;
+    }
+
+    await _showGlassMessage(
+      title: 'Request Submitted',
+      message: 'Your app access request is waiting for admin approval.',
+      success: true,
+    );
     _showSuccessAndGoToLogin();
   }
 
@@ -518,8 +664,8 @@ class _ForgotFlowPageState extends State<ForgotFlowPage>
     } catch (e) {
       setState(() => _sending = false);
       await _showGlassMessage(
-        title: 'Network Error',
-        message: e.toString(),
+        title: 'Connection Error',
+        message: 'Unable to send OTP. Please check your connection and try again.',
         success: false,
       );
     }
@@ -570,8 +716,8 @@ class _ForgotFlowPageState extends State<ForgotFlowPage>
     } catch (e) {
       setState(() => _verifying = false);
       await _showGlassMessage(
-        title: 'Network Error',
-        message: e.toString(),
+        title: 'Connection Error',
+        message: 'Unable to verify OTP. Please check your connection and try again.',
         success: false,
       );
     }
@@ -629,8 +775,12 @@ class _ForgotFlowPageState extends State<ForgotFlowPage>
           message: 'Password updated successfully.',
           success: true,
         );
-        // NEW: show app access request dialog instead of popping directly
-        if (mounted) _showAppAccessRequestDialog(_email);
+        if (!mounted) return;
+        if (widget.isNewEmployee) {
+          _showAppAccessRequestDialog(_email);
+        } else {
+          Navigator.pop(context);
+        }
       } else {
         String msg = 'Failed: ${resp.statusCode}';
         try {
@@ -646,8 +796,8 @@ class _ForgotFlowPageState extends State<ForgotFlowPage>
     } catch (e) {
       setState(() => _resetting = false);
       await _showGlassMessage(
-        title: 'Network Error',
-        message: e.toString(),
+        title: 'Connection Error',
+        message: 'Unable to reset password. Please check your connection and try again.',
         success: false,
       );
     }
