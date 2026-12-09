@@ -16,6 +16,7 @@ import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 import 'package:url_launcher/url_launcher.dart';
 import 'admin_register_page.dart';
+import 'dashboard/activity_tracker.dart';
 import 'dashboard/dash_app_card.dart';
 import 'dashboard/dash_apps.dart';
 import 'dashboard/dash_header.dart';
@@ -25,6 +26,8 @@ import 'dashboard/dash_popup.dart';
 import 'dashboard/dash_profile.dart';
 import 'dashboard/dash_sidebar.dart';
 import 'dashboard/dash_theme.dart';
+import 'dashboard/software_domains_view.dart';
+import 'dashboard/user_activity_view.dart';
 import 'pending_users_page.dart';
 import 'web_redirect_stub.dart' if (dart.library.html) 'web_redirect_web.dart';
 
@@ -61,6 +64,10 @@ class _DashboardPageState extends State<DashboardPage> {
   late NotificationController _notifications;
   bool _collapsed = html.window.localStorage[_kSidebarCollapsedKey] == 'true';
   String _query = '';
+  // Which admin module is shown inside the shell ('dashboard' = app launcher).
+  // Display only: both modules' APIs authorise admins on the server.
+  String _view = 'dashboard';
+  late final ActivityTracker _tracker = ActivityTracker(() => widget.jwt);
 
   // Whether to show admin UI. Display only: every admin endpoint is still
   // authorised by the API on each call (same rule the dashboard always used).
@@ -94,6 +101,7 @@ class _DashboardPageState extends State<DashboardPage> {
       isAdmin: _isAdmin,
       enabledApps: widget.enabledApps,
     )..start();
+    _tracker.start('dashboard');
     _search.addListener(() {
       final q = _search.text.trim().toLowerCase();
       if (q != _query) setState(() => _query = q);
@@ -116,6 +124,7 @@ class _DashboardPageState extends State<DashboardPage> {
     _bellPopup.close();
     _profilePopup.close();
     _notifications.dispose();
+    _tracker.dispose();
     _search.dispose();
     _searchFocus.dispose();
     super.dispose();
@@ -191,6 +200,18 @@ class _DashboardPageState extends State<DashboardPage> {
   }
 
   Future<void> _openApp(DashApp app, BuildContext context) async {
+    // Record the launch (the server only counts it if the user is authorised).
+    // Fire-and-forget: it never delays or blocks the existing launch/SSO logic.
+    const launchKeys = {
+      AppType.plasmaPhase2: 'plasma_phase2',
+      AppType.hiring: 'hiring',
+      AppType.travel: 'travel',
+      AppType.visitingCard: 'visitingcard',
+      AppType.emailContacts: 'emailcontacts',
+      AppType.padeye: 'padeye',
+    };
+    final launchKey = launchKeys[app.type];
+    if (launchKey != null) _tracker.authorizeLaunch(launchKey);
     switch (app.type) {
       case AppType.plasmaPhase2:
         await _openPlasmaPhase2App();
@@ -248,6 +269,13 @@ class _DashboardPageState extends State<DashboardPage> {
     if (_scaffoldKey.currentState?.isDrawerOpen ?? false) {
       Navigator.of(context).pop();
     }
+  }
+
+  void _showView(String v) {
+    _closeOverlays();
+    if (v != 'dashboard' && !_isAdmin) return; // admin modules are admin-only
+    setState(() => _view = v);
+    _tracker.setModule(v == 'dashboard' ? 'dashboard' : 'administration');
   }
 
   Future<void> _push(Widget page) async {
@@ -313,7 +341,7 @@ class _DashboardPageState extends State<DashboardPage> {
           id: 'dashboard',
           label: 'Dashboard',
           icon: Icons.grid_view_rounded,
-          onTap: _closeOverlays,
+          onTap: () => _showView('dashboard'),
         ),
       ]),
       DashNavSection('Options', [
@@ -340,6 +368,18 @@ class _DashboardPageState extends State<DashboardPage> {
       ]),
       if (_isAdmin)
         DashNavSection('Administration', [
+          DashNavItem(
+            id: 'activity',
+            label: 'User Activity',
+            icon: Icons.insights_rounded,
+            onTap: () => _showView('activity'),
+          ),
+          DashNavItem(
+            id: 'domains',
+            label: 'Software Domains',
+            icon: Icons.language_rounded,
+            onTap: () => _showView('domains'),
+          ),
           DashNavItem(
             id: 'access',
             label: 'Access Requests',
@@ -397,7 +437,7 @@ class _DashboardPageState extends State<DashboardPage> {
                 final sidebar = DashSidebar(
                   theme: t,
                   sections: _sections(),
-                  activeId: 'dashboard',
+                  activeId: _view,
                   collapsed: isMobile ? false : collapsed,
                   me: _me,
                   role: _role,
@@ -432,6 +472,7 @@ class _DashboardPageState extends State<DashboardPage> {
                               isDark: isDark,
                               isMobile: isMobile,
                               isTablet: isTablet,
+                              showSearch: _view == 'dashboard',
                               me: _me,
                               search: _search,
                               searchFocus: _searchFocus,
@@ -521,6 +562,12 @@ class _DashboardPageState extends State<DashboardPage> {
   }
 
   Widget _content(AppTheme t, double totalWidth, bool isMobile) {
+    if (_isAdmin && _view == 'activity') {
+      return UserActivityView(jwt: widget.jwt, theme: t, isMobile: isMobile);
+    }
+    if (_isAdmin && _view == 'domains') {
+      return SoftwareDomainsView(jwt: widget.jwt, theme: t, isMobile: isMobile);
+    }
     final all = visibleApps(isAdmin: _isAdmin, enabledApps: widget.enabledApps);
     final shown = _query.isEmpty
         ? all
