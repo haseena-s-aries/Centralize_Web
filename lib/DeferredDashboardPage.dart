@@ -35,12 +35,11 @@ class _DeferredDashboardPageState extends State<DeferredDashboardPage> {
   @override
   void didUpdateWidget(covariant DeferredDashboardPage oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.jwt != widget.jwt ||
-        oldWidget.enabledApps.join(',') != widget.enabledApps.join(',')) {
-      setState(() {
-        _apps = _cachedApps();
-        _loadDashboardFuture = dashboard.loadLibrary();
-      });
+    // The access token is renewed silently about once an hour. That must not
+    // reload the dashboard library (which would rebuild it and lose its state),
+    // so only a change in app access reacts here.
+    if (oldWidget.enabledApps.join(',') != widget.enabledApps.join(',')) {
+      setState(() => _apps = _cachedApps());
       _refreshAppsInBackground();
     }
   }

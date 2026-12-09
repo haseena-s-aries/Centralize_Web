@@ -25,6 +25,7 @@
 
   <!-- iOS meta tags & icons -->
   <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black">
   <meta name="apple-mobile-web-app-title" content="OneApp">
   <link rel="apple-touch-icon" href="icons/Icon-192.png">
@@ -184,16 +185,16 @@
   </div>
   <script>
     (function () {
-      var currentVersion = '20260604-session-refresh';
-      var storedVersion = window.localStorage.getItem('centralised_app_version');
-
-      if (storedVersion !== currentVersion) {
-        window.localStorage.removeItem('centralised_jwt');
-        window.localStorage.removeItem('centralised_role');
-        window.localStorage.removeItem('centralised_email');
-        window.localStorage.removeItem('centralised_apps');
-        window.localStorage.setItem('centralised_app_version', currentVersion);
-      }
+      // Auth must survive app/PWA updates, so a new version does NOT touch the
+      // session keys any more (it used to wipe them on every deploy). The
+      // refresh token is an HttpOnly cookie; storage only holds a "signed in"
+      // marker and the profile. The old access-token key is purged by the app.
+      var currentVersion = '20261209-persistent-login';
+      try {
+        if (window.localStorage.getItem('centralised_app_version') !== currentVersion) {
+          window.localStorage.setItem('centralised_app_version', currentVersion);
+        }
+      } catch (e) { /* storage unavailable (private mode) — app still works */ }
 
       function clearServiceWorkersAndCaches() {
         var jobs = [];
