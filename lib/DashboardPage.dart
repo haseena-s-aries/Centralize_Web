@@ -1266,8 +1266,8 @@ class _NotificationsPanelState extends State<_NotificationsPanel> {
   @override
   void didUpdateWidget(covariant _NotificationsPanel oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.jwt != widget.jwt ||
-        oldWidget.email != widget.email ||
+    // (a silently renewed jwt alone does not warrant reloading the feed)
+    if (oldWidget.email != widget.email ||
         oldWidget.enabledApps.join(',') != widget.enabledApps.join(',')) {
       _loadNotifications();
     }

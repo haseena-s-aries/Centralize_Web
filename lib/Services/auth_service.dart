@@ -1,74 +1,56 @@
 import 'dart:convert';
-import 'dart:html' as html;
+
 import 'package:centraliseapp/ApiConfig.dart';
 import 'package:centraliseapp/role_options.dart';
 
+import 'auth_session_manager.dart';
+import 'auth_storage.dart';
+import 'http_client_factory.dart';
+
+export 'auth_session_manager.dart'
+    show
+        AuthSession,
+        RefreshOutcome,
+        RestoreResult,
+        RestoreStatus,
+        SessionEndReason;
+
+/// Static facade over [AuthSessionManager] — the shape the rest of the app
+/// already uses.
+///
+/// Persistent login in one paragraph: the access token (JWT, ~1h) lives only in
+/// memory. The long-lived credential is a rotating refresh token — an HttpOnly,
+/// Secure cookie on web, Flutter Secure Storage on Android/iOS — which the
+/// backend stores hashed, per device. On every start [restoreSession] trades it
+/// for a fresh access token; afterwards `AuthHttpClient` refreshes on demand.
 class AuthService {
-  static const _kJwt = 'centralised_jwt';
-  static const _kRole = 'centralised_role';
-  static const _kEmail = 'centralised_email';
-  static const _kApps = 'centralised_apps';
-  static const _kRememberMe = 'centralised_remember_me';
-  static const _legacyRememberKeys = [
-    'remember_me',
-    'rememberMe',
-    'isRememberMe',
-  ];
+  /// Replaceable for tests.
+  static AuthSessionManager manager = AuthSessionManager(
+    store: PlatformAuthStore(),
+    baseUrl: () => ApiConfig.baseUrl,
+    authClient: createCredentialedClient(),
+    deriveRole: _deriveRole,
+  );
 
-  static void _log(String message) {
-    assert(() {
-      print(message);
-      return true;
-    }());
-  }
+  // ── lifecycle ─────────────────────────────────────────────────────────
+  static Future<void> init() => manager.init();
+  static Future<RestoreResult> restoreSession() => manager.restore();
+  static Future<void> ensureFresh() => manager.ensureFresh();
+  static Stream<SessionEndReason> get onSessionEnded => manager.onSessionEnded;
 
-  static bool get isRememberMeEnabled =>
-      html.window.localStorage[_kRememberMe] == 'true';
+  // ── session state ─────────────────────────────────────────────────────
+  static bool get hasRememberedSession => manager.hasSessionMarker;
 
-  static void saveSession(
-    String jwt,
-    String role,
-    String email, [
-    List<String>? enabledApps,
-  ]) {
-    _log('RememberMe/AuthService: saving persistent session');
-    html.window.localStorage[_kRememberMe] = 'true';
-    for (final key in _legacyRememberKeys) {
-      html.window.localStorage.remove(key);
-    }
-    html.window.localStorage[_kJwt] = jwt;
-    html.window.localStorage[_kRole] = role;
-    html.window.localStorage[_kEmail] = email;
-    if (enabledApps != null) {
-      html.window.localStorage[_kApps] = enabledApps.join(',');
-    }
-  }
-
-  static void clearSession() {
-    _log('RememberMe/AuthService: clearing local session');
-    html.window.localStorage.remove(_kJwt);
-    html.window.localStorage.remove(_kRole);
-    html.window.localStorage.remove(_kEmail);
-    html.window.localStorage.remove(_kApps);
-    html.window.localStorage.remove(_kRememberMe);
-    for (final key in _legacyRememberKeys) {
-      html.window.localStorage.remove(key);
-    }
-  }
-
-  static String? getToken() {
-    if (!isRememberMeEnabled) return null;
-    return html.window.localStorage[_kJwt];
-  }
-
-  static String? getRole() => html.window.localStorage[_kRole];
-  static String? getEmail() => html.window.localStorage[_kEmail];
+  /// Memory-only access token (null when signed out).
+  static String? getToken() => manager.token;
+  static String? getRole() => manager.role;
+  static String? getEmail() => manager.email;
+  static Map<String, String> get deviceHeaders => manager.deviceHeaders;
 
   static List<String> getEnabledApps() {
-    final raw = html.window.localStorage[_kApps] ?? '';
-    if (raw.isNotEmpty) {
-      return raw
-          .split(',')
+    final apps = manager.enabledApps;
+    if (apps.isNotEmpty) {
+      return apps
           .map((s) => s.trim().toLowerCase())
           .where((s) => s.isNotEmpty)
           .toList();
@@ -79,18 +61,16 @@ class AuthService {
   static List<String> getEnabledAppsFromToken([String? jwt]) {
     final token = jwt ?? getToken();
     if (token == null || token.isEmpty) return [];
-    return _extractEnabledApps(
-      _decodeJwt(token),
+    return AuthSessionManager.extractEnabledApps(
+      AuthSessionManager.decodeJwt(token),
     ).map((app) => app.toLowerCase()).toList();
   }
 
-  static bool isSessionValid() {
-    final token = getToken();
-    if (token == null || token.isEmpty) return false;
-    return !_isExpired(token);
-  }
+  static bool isSessionValid() => manager.hasValidAccessToken;
 
-  // ── Refresh app access from API on every dashboard load ───────
+  // ── refresh ───────────────────────────────────────────────────────────
+  /// Re-reads app access from the server (the dashboard calls this on load).
+  /// Never signs the user out because of a network problem.
   static Future<List<String>> refreshAppAccess() async {
     final session = await refreshSession();
     final refreshed = session?.enabledApps ?? const <String>[];
@@ -98,159 +78,67 @@ class AuthService {
     return getEnabledApps();
   }
 
-  static Future<AuthSession?> refreshSession() async {
-    try {
-      if (!isRememberMeEnabled) {
-        _log(
-          'RememberMe/AuthService: refresh blocked because remember flag is off',
-        );
-        clearSession();
-        return null;
-      }
+  static Future<AuthSession?> refreshSession() => manager.refreshSession();
 
-      final token = getToken();
-      if (token != null && token.isNotEmpty && _isExpired(token)) {
-        clearSession();
-        return null;
-      }
+  // ── login / logout ────────────────────────────────────────────────────
+  /// Finish a successful `/auth/login` (decoded JSON body).
+  static Future<void> completeLogin(Map<String, dynamic> loginResponse) =>
+      manager.completeLogin(loginResponse);
 
-      final response = await _sessionRequest(token);
-
-      if (response.statusCode == 200) {
-        final data = jsonDecode(response.body) as Map<String, dynamic>;
-        final refreshedToken = (data['token'] as String?) ?? token;
-        if (refreshedToken == null || refreshedToken.isEmpty) return null;
-        final payload = _decodeJwt(refreshedToken);
-        final rawApps = data['enabledApps'];
-        final enabledApps = rawApps is List
-            ? rawApps.map((a) => a.toString()).toList()
-            : _extractEnabledApps(payload);
-
-        final role = (data['role'] as String?)?.isNotEmpty == true
-            ? data['role'] as String
-            : _deriveRole(payload, enabledApps);
-        final email =
-            (data['email'] ?? payload['email'] ?? payload['sub'] ?? '')
-                .toString();
-
-        saveSession(refreshedToken, role, email, enabledApps);
-        return AuthSession(
-          token: refreshedToken,
-          role: role,
-          email: email,
-          enabledApps: enabledApps,
-        );
-      }
-
-      if (response.statusCode == 401 || response.statusCode == 403) {
-        clearSession();
-        return null;
-      }
-    } catch (_) {}
-    return null;
-  }
-
-  static Future<_SimpleResponse> _sessionRequest(String? token) async {
-    final headers = <String, String>{'Content-Type': 'application/json'};
-    if (token != null && token.isNotEmpty) {
-      headers['Authorization'] = 'Bearer $token';
-    }
-
-    final request = await html.HttpRequest.request(
-      '${ApiConfig.baseUrl}/auth/session',
-      method: 'GET',
-      requestHeaders: headers,
-      withCredentials: true,
-    ).timeout(const Duration(seconds: 12));
-
-    return _SimpleResponse(request.status ?? 0, request.responseText ?? '');
-  }
+  static Future<void> logout() => manager.logout();
 
   static Future<AuthResult> loginWithCentral(
     String identifier,
-    String password,
-  ) async {
+    String password, {
+    bool rememberMe = true,
+  }) async {
     try {
-      final response = await html.HttpRequest.request(
-        '${ApiConfig.baseUrl}/auth/login',
-        method: 'POST',
-        requestHeaders: const {'Content-Type': 'application/json'},
-        sendData: jsonEncode({'email': identifier, 'password': password}),
-        withCredentials: true,
+      final response = await createCredentialedClient().post(
+        Uri.parse('${ApiConfig.baseUrl}/auth/login'),
+        headers: {'Content-Type': 'application/json', ...deviceHeaders},
+        body: jsonEncode({
+          'email': identifier,
+          'password': password,
+          'rememberMe': rememberMe,
+        }),
       );
+      final data = jsonDecode(
+        response.body.isEmpty ? '{}' : response.body,
+      ) as Map<String, dynamic>;
 
-      final data = jsonDecode(response.responseText ?? '{}');
-
-      if (response.status == 200) {
+      if (response.statusCode == 200) {
         final token = data['token'] as String?;
         if (token == null) return AuthResult.error('Token missing.');
-
-        final payload = _decodeJwt(token);
-        final enabledApps = _extractEnabledApps(payload);
-        final role = (payload['role'] as String?)?.isNotEmpty == true
-            ? payload['role'] as String
-            : _deriveRole(payload, enabledApps);
-        final email = (payload['email'] ?? payload['sub'] ?? '').toString();
-
-        return AuthResult.success(token: token, role: role, email: email);
-      } else if (response.status == 202) {
+        await completeLogin(data);
+        return AuthResult.success(
+          token: token,
+          role: getRole() ?? 'User',
+          email: getEmail() ?? '',
+        );
+      } else if (response.statusCode == 202) {
         return AuthResult.requiresSetup(
           requiresEmail: data['requiresEmail'] as bool? ?? false,
           employeeCode: data['employeeCode'] as String? ?? identifier,
           email: data['email'] as String? ?? '',
         );
-      } else if (response.status == 403) {
+      } else if (response.statusCode == 403) {
         return AuthResult.needsOtp(
           message: (data['error'] ?? data['message'] ?? '').toString(),
           email: data['email'] as String? ?? '',
         );
-      } else {
-        return AuthResult.error(
-          (data['error'] ?? data['message'] ?? 'Login failed.').toString(),
-        );
       }
+      return AuthResult.error(
+        (data['error'] ?? data['message'] ?? 'Login failed.').toString(),
+      );
     } catch (e) {
       return AuthResult.error('Connection error. Please try again.');
     }
   }
 
-  static bool handleSsoToken(String token) {
-    try {
-      if (_isExpired(token)) return false;
-      final payload = _decodeJwt(token);
-      final enabledApps = _extractEnabledApps(payload);
-      final role = (payload['role'] as String?)?.isNotEmpty == true
-          ? payload['role'] as String
-          : _deriveRole(payload, enabledApps);
-      final email = (payload['email'] ?? payload['sub'] ?? '').toString();
-      saveSession(token, role, email, enabledApps);
-      return true;
-    } catch (_) {
-      return false;
-    }
-  }
+  /// Token handed over by another app (`?token=` redirect).
+  static bool handleSsoToken(String token) => manager.acceptExternalToken(token);
 
-  static Map<String, dynamic> _decodeJwt(String token) {
-    try {
-      final parts = token.split('.');
-      if (parts.length != 3) return {};
-      return jsonDecode(
-        utf8.decode(base64Url.decode(base64Url.normalize(parts[1]))),
-      );
-    } catch (_) {
-      return {};
-    }
-  }
-
-  static List<String> _extractEnabledApps(Map<String, dynamic> payload) {
-    final raw = payload['enabled_apps'];
-    if (raw is List) return raw.map((a) => a.toString().trim()).toList();
-    if (raw is String && raw.isNotEmpty) {
-      return raw.split(',').map((s) => s.trim()).toList();
-    }
-    return [];
-  }
-
+  // ── role helpers ──────────────────────────────────────────────────────
   static String _deriveRole(Map<String, dynamic> payload, List<String> apps) {
     final isAdmin =
         payload['is_admin'] == true ||
@@ -287,24 +175,6 @@ class AuthService {
         .map(normalizeAppRole)
         .where((role) => appRoleOptions.contains(role))
         .toSet();
-  }
-
-  static bool _isExpired(String token) {
-    try {
-      final payload = _decodeJwt(token);
-      final exp = payload['exp'];
-      final seconds = exp is int
-          ? exp
-          : exp is num
-          ? exp.toInt()
-          : int.tryParse(exp?.toString() ?? '');
-      if (seconds == null) return true;
-      return DateTime.now().toUtc().isAfter(
-        DateTime.fromMillisecondsSinceEpoch(seconds * 1000, isUtc: true),
-      );
-    } catch (_) {
-      return true;
-    }
   }
 }
 
@@ -361,25 +231,4 @@ class AuthResult {
     email: email,
     errorMessage: message,
   );
-}
-
-class AuthSession {
-  final String token;
-  final String role;
-  final String email;
-  final List<String> enabledApps;
-
-  const AuthSession({
-    required this.token,
-    required this.role,
-    required this.email,
-    required this.enabledApps,
-  });
-}
-
-class _SimpleResponse {
-  final int statusCode;
-  final String body;
-
-  const _SimpleResponse(this.statusCode, this.body);
 }

@@ -1,6 +1,8 @@
 import 'package:centraliseapp/ApiConfig.dart';
 import 'package:centraliseapp/DeferredDashboardPage.dart';
+import 'package:centraliseapp/Services/auth_http_client.dart';
 import 'package:centraliseapp/Services/auth_service.dart';
+import 'package:centraliseapp/Services/http_client_factory.dart';
 
 import 'package:centraliseapp/forgot_password_page.dart'
     deferred as forgot_flow;
@@ -20,75 +22,8 @@ void _log(String msg) {
   }());
 }
 
-Map<String, dynamic> _decodeJwtPayload(String token) {
-  final parts = token.split('.');
-  if (parts.length != 3) throw Exception('Invalid JWT format');
-  final normalized = base64Url.normalize(parts[1]);
-  return json.decode(utf8.decode(base64Url.decode(normalized)))
-      as Map<String, dynamic>;
-}
-
-bool _isJwtExpired(Map<String, dynamic> payload) {
-  final exp = payload['exp'];
-  final seconds = exp is int
-      ? exp
-      : exp is num
-      ? exp.toInt()
-      : int.tryParse(exp?.toString() ?? '');
-  if (seconds == null) return true;
-  return DateTime.now().toUtc().isAfter(
-    DateTime.fromMillisecondsSinceEpoch(seconds * 1000, isUtc: true),
-  );
-}
-
-const _kJwtKey = 'centralised_jwt';
-const _kEmailKey = 'centralised_email';
-const _kRoleKey = 'centralised_role';
-const _kThemeKey = 'centralised_theme'; // NEW: persist theme preference
-const _kAppsKey = 'centralised_apps'; // NEW
+const _kThemeKey = 'centralised_theme'; // persist theme preference
 const _kLoggedOutTokenKey = 'centralised_logged_out_token';
-const _kRememberMeKey = 'centralised_remember_me';
-const _legacyRememberKeys = ['remember_me', 'rememberMe', 'isRememberMe'];
-void _saveSession(String jwt, String email, List<String> enabledApps) {
-  _log('RememberMe: saving persistent session');
-  html.window.localStorage[_kRememberMeKey] = 'true';
-  for (final key in _legacyRememberKeys) {
-    html.window.localStorage.remove(key);
-  }
-
-  html.window.localStorage[_kJwtKey] = jwt;
-  html.window.localStorage[_kEmailKey] = email;
-  html.window.localStorage[_kAppsKey] = enabledApps.join(',');
-
-  String role = _deriveRoleFromApps(enabledApps);
-  try {
-    final payload = _decodeJwtPayload(jwt);
-    final tokenRole = payload['role'] as String?;
-    role = tokenRole?.isNotEmpty == true
-        ? tokenRole!
-        : _deriveRoleFromApps(
-            enabledApps,
-            isAdmin: payload['is_admin']?.toString().toLowerCase() == 'true',
-          );
-  } catch (_) {}
-
-  html.window.localStorage[_kJwtKey] = jwt;
-  html.window.localStorage[_kEmailKey] = email;
-  html.window.localStorage[_kAppsKey] = enabledApps.join(','); // NEW
-  html.window.localStorage[_kRoleKey] = role;
-}
-
-void _clearSession() {
-  _log('RememberMe: clearing local session');
-  html.window.localStorage.remove(_kJwtKey);
-  html.window.localStorage.remove(_kEmailKey);
-  html.window.localStorage.remove(_kRoleKey);
-  html.window.localStorage.remove(_kAppsKey);
-  html.window.localStorage.remove(_kRememberMeKey);
-  for (final key in _legacyRememberKeys) {
-    html.window.localStorage.remove(key);
-  }
-}
 
 void _stripUrlToken() {
   html.window.history.replaceState(
@@ -105,110 +40,55 @@ void _markLoggedOutToken(String? token) {
   }
 }
 
-Future<void> _clearServerSessionCookie() async {
-  try {
-    _log('RememberMe: clearing server auth cookie');
-    await html.HttpRequest.request(
-      '${ApiConfig.baseUrl}/auth/logout',
-      method: 'POST',
-      withCredentials: true,
-    ).timeout(const Duration(seconds: 8));
-  } catch (e) {
-    _log('RememberMe: server cookie clear failed: $e');
-  }
-}
-
-String _deriveRoleFromApps(List<String> enabledApps, {bool isAdmin = false}) {
-  final apps = enabledApps.map((a) => a.toLowerCase()).toSet();
-  if (isAdmin || apps.contains('centraladmin')) return 'Admin';
-  return 'User';
-}
-
-void main() {
-  final inboundToken =
-      Uri.base.queryParameters['token'] ??
-      Uri.base.queryParameters['access_token'];
-  if (inboundToken != null && inboundToken.isNotEmpty) {
-    final loggedOutToken = html.window.localStorage[_kLoggedOutTokenKey] ?? '';
-    final accepted = loggedOutToken == inboundToken
-        ? false
-        : AuthService.handleSsoToken(inboundToken);
-    if (accepted) {
-      html.window.localStorage.remove(_kLoggedOutTokenKey);
-      _stripUrlToken();
-    } else if (loggedOutToken == inboundToken) {
-      _stripUrlToken();
-    }
-  }
-
-  final rawToken = html.window.localStorage[_kJwtKey] ?? '';
-  final rawEmail = html.window.localStorage[_kEmailKey] ?? 'User';
-  final rawApps = html.window.localStorage[_kAppsKey] ?? ''; // NEW
-  final rememberMeEnabled = html.window.localStorage[_kRememberMeKey] == 'true';
-  final savedTheme = html.window.localStorage[_kThemeKey] ?? 'light';
-
-  String? validJwt;
-  String email = 'User';
-  List<String> enabledApps = []; // NEW
-
-  _log('RememberMe: startup flag centralised_remember_me=$rememberMeEnabled');
-
-  if (!rememberMeEnabled && rawToken.isNotEmpty) {
-    _log('RememberMe: startup restore blocked; clearing stale local token');
-    _clearSession();
-  } else if (rawToken.isNotEmpty) {
-    try {
-      final payload = _decodeJwtPayload(rawToken);
-      if (!_isJwtExpired(payload)) {
-        validJwt = rawToken;
-        email = rawEmail;
-        enabledApps = rawApps.isEmpty
-            ? []
-            : rawApps.split(',').map((s) => s.trim()).toList(); // NEW
-        _log('✅ Valid token found for: $email apps: $enabledApps');
-      } else {
-        _log('⚠️ Token expired — clearing session');
-        _clearSession();
-      }
-    } catch (e) {
-      _log('❌ Invalid token: $e — clearing session');
-      _clearSession();
-    }
-  } else {
-    _log('ℹ️ No token found');
-  }
-
-  WidgetsFlutterBinding.ensureInitialized();
-
-  final isDark = savedTheme == 'dark';
-  // ... rest unchanged ...
-
-  runApp(
-    MyApp(
-      initialJwt: validJwt,
-      initialEmail: email,
-      initialEnabledApps: enabledApps, // NEW
-      initialThemeMode: isDark ? ThemeMode.dark : ThemeMode.light,
-    ),
+Future<void> main() async {
+  // Everything that talks to the central API runs inside this zone, so every
+  // existing `http.get/post/...` call transparently refreshes an expired
+  // access token and retries once (see AuthHttpClient).
+  final authClient = AuthHttpClient(
+    inner: createPlainClient(),
+    auth: AuthService.manager,
+    apiBase: () => Uri.parse(ApiConfig.baseUrl),
   );
+
+  await http.runWithClient(() async {
+    WidgetsFlutterBinding.ensureInitialized();
+    await AuthService.init(); // hydrate storage, purge the legacy stored JWT
+
+    final inboundToken =
+        Uri.base.queryParameters['token'] ??
+        Uri.base.queryParameters['access_token'];
+    if (inboundToken != null && inboundToken.isNotEmpty) {
+      final loggedOutToken =
+          html.window.localStorage[_kLoggedOutTokenKey] ?? '';
+      final accepted = loggedOutToken == inboundToken
+          ? false
+          : AuthService.handleSsoToken(inboundToken);
+      if (accepted) {
+        html.window.localStorage.remove(_kLoggedOutTokenKey);
+        _stripUrlToken();
+      } else if (loggedOutToken == inboundToken) {
+        _stripUrlToken();
+      }
+    }
+
+    final savedTheme = html.window.localStorage[_kThemeKey] ?? 'light';
+    final isDark = savedTheme == 'dark';
+
+    // NOTE: the session itself is restored by AuthWrapper behind a loading
+    // screen — nothing is decided here, so the login page can never flash.
+    runApp(
+      MyApp(initialThemeMode: isDark ? ThemeMode.dark : ThemeMode.light),
+    );
+  }, () => authClient);
 }
 
 // ════════════════════════════════════════════════════════════════════════════
 // APP
 // ════════════════════════════════════════════════════════════════════════════
 class MyApp extends StatefulWidget {
-  final String? initialJwt;
-  final String initialEmail;
-  final List<String> initialEnabledApps; // NEW
   final ThemeMode initialThemeMode;
 
-  const MyApp({
-    super.key,
-    this.initialJwt,
-    this.initialEmail = 'User',
-    this.initialEnabledApps = const [], // NEW
-    this.initialThemeMode = ThemeMode.light,
-  });
+  const MyApp({super.key, this.initialThemeMode = ThemeMode.light});
 
   static _MyAppState? of(BuildContext context) =>
       context.findAncestorStateOfType<_MyAppState>();
@@ -261,11 +141,7 @@ class _MyAppState extends State<MyApp> {
         primarySwatch: Colors.blue,
         scaffoldBackgroundColor: const Color(0xFF0D0F1A),
       ),
-      home: AuthWrapper(
-        initialJwt: widget.initialJwt,
-        initialEmail: widget.initialEmail,
-        initialEnabledApps: widget.initialEnabledApps, // NEW
-      ),
+      home: const AuthWrapper(),
     );
   }
 }
@@ -274,7 +150,9 @@ class _MyAppState extends State<MyApp> {
 // AUTH WRAPPER
 // ════════════════════════════════════════════════════════════════════════════
 class StartupSplash extends StatelessWidget {
-  const StartupSplash({super.key});
+  /// Optional status line, e.g. "Reconnecting…" while the network is down.
+  final String? message;
+  const StartupSplash({super.key, this.message});
 
   @override
   Widget build(BuildContext context) {
@@ -386,6 +264,13 @@ class StartupSplash extends StatelessWidget {
                       ),
                     ),
                   ),
+                  if (message != null) ...[
+                    const SizedBox(height: 14),
+                    Text(
+                      message!,
+                      style: TextStyle(fontSize: 13, color: textMuted),
+                    ),
+                  ],
                 ],
               ),
             ),
@@ -397,168 +282,165 @@ class StartupSplash extends StatelessWidget {
 }
 
 class AuthWrapper extends StatefulWidget {
-  final String? initialJwt;
-  final String initialEmail;
-  final List<String> initialEnabledApps; // NEW
-
-  const AuthWrapper({
-    super.key,
-    this.initialJwt,
-    this.initialEmail = 'User',
-    this.initialEnabledApps = const [], // NEW
-  });
+  const AuthWrapper({super.key});
   @override
   State<AuthWrapper> createState() => _AuthWrapperState();
 }
 
-class _AuthWrapperState extends State<AuthWrapper> {
-  late String? _jwt;
-  late String _email;
-  late List<String> _enabledApps; // NEW
-  late bool _sessionPersisted;
-  bool _checkingSession = true;
-  StreamSubscription<html.PopStateEvent>? _popStateSub;
-  StreamSubscription<html.Event>? _focusSub;
+class _AuthWrapperState extends State<AuthWrapper> with WidgetsBindingObserver {
+  String? _jwt;
+  String _email = 'User';
+  List<String> _enabledApps = [];
+
+  /// True until we know whether a remembered session exists. While true the
+  /// loading screen is shown, so the login page never flashes.
+  bool _restoring = true;
+
+  /// The restore could not reach the server. We keep the loading screen and
+  /// keep retrying — being offline is not being logged out.
+  bool _reconnecting = false;
+  int _attempt = 0;
+  Timer? _retryTimer;
+  StreamSubscription<SessionEndReason>? _endedSub;
+  StreamSubscription<html.Event>? _onlineSub;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
 
-    _jwt = widget.initialJwt;
-    _email = widget.initialEmail;
-    _enabledApps = widget.initialEnabledApps;
+    // The session ended for a real reason: explicit logout (this or another
+    // tab), revoked/expired refresh session, or a disabled account.
+    _endedSub = AuthService.onSessionEnded.listen(_onSessionEnded);
+    // A silent token refresh hands us the new token (SSO launches use it).
+    AuthService.manager.session.addListener(_onSessionChanged);
+    _onlineSub = html.window.onOnline.listen((_) => _retryNow());
 
-    _popStateSub = html.window.onPopState.listen((_) => _syncLogoutState());
-    _focusSub = html.window.onFocus.listen((_) => _syncLogoutState());
-
-    final rememberMeEnabled =
-        html.window.localStorage[_kRememberMeKey] == 'true';
-
-    final hasRememberedSession =
-        rememberMeEnabled && _jwt != null && _jwt!.isNotEmpty;
-
-    if (hasRememberedSession) {
-      _sessionPersisted = true;
-      _checkingSession = false;
-      return;
-    }
-
-    _jwt = null;
-    _email = 'User';
-    _enabledApps = [];
-    _sessionPersisted = false;
-
-    if (!rememberMeEnabled) {
-      _clearSession();
-      _checkingSession = false;
-      return;
-    }
-
-    _checkingSession = true;
-
-    AuthService.refreshSession()
-        .then((session) {
-          if (!mounted) return;
-          if (session == null) {
-            final stillValid = AuthService.isSessionValid();
-            setState(() {
-              if (stillValid) {
-                _jwt = AuthService.getToken() ?? _jwt;
-                _email = AuthService.getEmail() ?? _email;
-                _enabledApps = AuthService.getEnabledApps();
-                _sessionPersisted = true;
-              } else {
-                _jwt = null;
-                _email = 'User';
-                _enabledApps = [];
-                _sessionPersisted = false;
-              }
-              _checkingSession = false;
-            });
-          } else {
-            setState(() {
-              _jwt = session.token;
-              _email = session.email.isEmpty ? _email : session.email;
-              _enabledApps = session.enabledApps;
-              _sessionPersisted = true;
-              _checkingSession = false;
-            });
-          }
-        })
-        .catchError((_) {
-          if (!mounted) return;
-          setState(() {
-            _checkingSession = false;
-          });
-        });
-  }
-
-  void _syncLogoutState() {
-    if (!mounted) return;
-    final token = html.window.localStorage[_kJwtKey] ?? '';
-    if (_sessionPersisted && token.isEmpty && (_jwt?.isNotEmpty ?? false)) {
-      setState(() {
-        _jwt = null;
-        _email = 'User';
-        _enabledApps = [];
-        _sessionPersisted = false;
-      });
-    }
+    _restore();
   }
 
   @override
   void dispose() {
-    _popStateSub?.cancel();
-    _focusSub?.cancel();
+    WidgetsBinding.instance.removeObserver(this);
+    _retryTimer?.cancel();
+    _endedSub?.cancel();
+    _onlineSub?.cancel();
+    AuthService.manager.session.removeListener(_onSessionChanged);
     super.dispose();
+  }
+
+  /// Coming back to the app (PWA re-opened, tab focused, phone unlocked):
+  /// quietly make sure the access token is fresh. Never logs out.
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      if (_reconnecting) {
+        _retryNow();
+      } else {
+        unawaited(AuthService.ensureFresh());
+      }
+    }
+  }
+
+  Future<void> _restore() async {
+    _retryTimer?.cancel();
+    final result = await AuthService.restoreSession();
+    if (!mounted) return;
+
+    switch (result.status) {
+      case RestoreStatus.authenticated:
+        final session = result.session!;
+        setState(() {
+          _jwt = session.token;
+          _email = session.email.isEmpty ? 'User' : session.email;
+          _enabledApps = session.enabledApps;
+          _restoring = false;
+          _reconnecting = false;
+          _attempt = 0;
+        });
+      case RestoreStatus.unauthenticated:
+        setState(() {
+          _jwt = null;
+          _email = 'User';
+          _enabledApps = [];
+          _restoring = false;
+          _reconnecting = false;
+          _attempt = 0;
+        });
+      case RestoreStatus.offline:
+        setState(() => _reconnecting = true);
+        final seconds = const [2, 4, 8, 15][_attempt.clamp(0, 3)];
+        _attempt++;
+        _retryTimer = Timer(Duration(seconds: seconds), _restore);
+    }
+  }
+
+  void _retryNow() {
+    if (!_restoring || !_reconnecting) return;
+    _retryTimer?.cancel();
+    _restore();
+  }
+
+  void _onSessionChanged() {
+    final session = AuthService.manager.session.value;
+    if (!mounted || session == null || session.token == _jwt) return;
+    if (_restoring) return; // _restore() applies its own result
+    setState(() {
+      _jwt = session.token;
+      _email = session.email.isEmpty ? _email : session.email;
+      _enabledApps = session.enabledApps;
+    });
+  }
+
+  void _onSessionEnded(SessionEndReason reason) {
+    _log('Session ended: $reason');
+    if (!mounted) return;
+    setState(() {
+      _jwt = null;
+      _email = 'User';
+      _enabledApps = [];
+      _restoring = false;
+      _reconnecting = false;
+    });
   }
 
   Future<void> _handleLogout() async {
     debugPrint('🚪 Logout');
-    final loggedOutToken = _jwt ?? html.window.localStorage[_kJwtKey];
-    await _clearServerSessionCookie();
-    _clearSession();
+    final loggedOutToken = _jwt ?? AuthService.getToken();
+    await AuthService.logout(); // revokes the server session, clears everything
     _markLoggedOutToken(loggedOutToken);
     _stripUrlToken();
+    if (!mounted) return;
     setState(() {
       _jwt = null;
       _email = 'User';
-      _enabledApps = []; // NEW
-      _sessionPersisted = false;
-      _checkingSession = false;
+      _enabledApps = [];
+      _restoring = false;
     });
   }
 
-  // UPDATED: role removed from callback
+  /// The session itself was already persisted by [AuthService.completeLogin];
+  /// this only moves the UI from the login page to the dashboard.
   void _handleLoginSuccess(
     String jwt,
     String email,
     List<String> enabledApps,
     bool rememberMe,
   ) {
-    _log('RememberMe: login success callback rememberMe=$rememberMe');
-    if (rememberMe) {
-      _saveSession(jwt, email, enabledApps);
-    } else {
-      _log('RememberMe: token save skipped; clearing cookie/local storage');
-      _clearSession(); // ensure nothing persists
-      unawaited(_clearServerSessionCookie());
-    }
-    if (mounted) {
-      setState(() {
-        _jwt = jwt;
-        _email = email;
-        _enabledApps = enabledApps; // NEW
-        _sessionPersisted = rememberMe;
-        _checkingSession = false;
-      });
-    }
+    _log('Login success rememberMe=$rememberMe');
+    if (!mounted) return;
+    setState(() {
+      _jwt = jwt;
+      _email = email;
+      _enabledApps = enabledApps;
+      _restoring = false;
+    });
   }
 
   @override
   Widget build(BuildContext context) {
-    if (_checkingSession) {
-      return const StartupSplash();
+    if (_restoring) {
+      return StartupSplash(message: _reconnecting ? 'Reconnecting…' : null);
     }
 
     if (_jwt == null || _jwt!.isEmpty) {
@@ -567,7 +449,7 @@ class _AuthWrapperState extends State<AuthWrapper> {
     return DeferredDashboardPage(
       jwt: _jwt!,
       email: _email,
-      enabledApps: _enabledApps, // NEW
+      enabledApps: _enabledApps,
       onLogout: _handleLogout,
     );
   }
@@ -825,13 +707,16 @@ class _LoginPageState extends State<LoginPage> with TickerProviderStateMixin {
       final response = await html.HttpRequest.request(
         '${ApiConfig.baseUrl}/auth/login',
         method: 'POST',
-        requestHeaders: const {'Content-Type': 'application/json'},
+        requestHeaders: {
+          'Content-Type': 'application/json',
+          ...AuthService.deviceHeaders, // lets the server keep one session per device
+        },
         sendData: json.encode({
           'email': identifier,
           'password': _passwordController.text.trim(),
           'rememberMe': _rememberMe,
         }),
-        withCredentials: true,
+        withCredentials: true, // accept the HttpOnly refresh cookie
       );
       if (!mounted) return;
       _isLoading.value = false;
@@ -843,25 +728,19 @@ class _LoginPageState extends State<LoginPage> with TickerProviderStateMixin {
           _showError('Token missing');
           return;
         }
-        final payload = _decodeJwtPayload(jwt);
-        final email =
-            (payload['email'] ??
-                    payload['username'] ??
-                    payload['sub'] ??
-                    'User')
-                .toString();
-
-        // NEW: parse enabled_apps from JWT payload
-        final rawApps = payload['enabled_apps'] as String? ?? '';
-        final enabledApps = rawApps.isEmpty
-            ? <String>[]
-            : rawApps.split(',').map((s) => s.trim()).toList();
+        try {
+          // Memory-only access token + (native) secure refresh token + profile.
+          await AuthService.completeLogin(data);
+        } catch (_) {
+          _showError('Login failed. Please try again.');
+          return;
+        }
+        final email = AuthService.getEmail() ?? 'User';
+        final enabledApps = AuthService.manager.enabledApps;
 
         if (_rememberMe) {
           html.window.localStorage[_kEmployeeCodeKey] = identifier;
         }
-
-        _clearSession();
 
         widget.onLoginSuccess?.call(
           jwt,

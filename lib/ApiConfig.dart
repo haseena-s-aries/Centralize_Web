@@ -1,8 +1,10 @@
-import 'dart:html' as html;
+import 'package:flutter/foundation.dart';
 
 class ApiConfig {
   static bool get isProd {
-    final host = html.window.location.hostname;
+    // Native apps have no page host; a release build talks to production.
+    if (!kIsWeb) return kReleaseMode;
+    final host = Uri.base.host;
     return host != 'localhost' && host != '127.0.0.1';
   }
 
