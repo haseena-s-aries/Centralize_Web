@@ -13,6 +13,7 @@ class DashHeader extends StatelessWidget {
   final VoidCallback? onMenu;
   final Widget bell;
   final Widget profile;
+  final bool showSearch;
   const DashHeader({
     super.key,
     required this.theme,
@@ -25,6 +26,7 @@ class DashHeader extends StatelessWidget {
     required this.bell,
     required this.profile,
     this.onMenu,
+    this.showSearch = true,
   });
 
   @override
@@ -65,7 +67,7 @@ class DashHeader extends StatelessWidget {
                     const SizedBox(width: 2),
                   ],
                   titleBlock,
-                  if (!isMobile) ...[
+                  if (!isMobile && showSearch) ...[
                     SizedBox(width: isTablet ? 200 : 300, child: _SearchField(theme: t, controller: search, focus: searchFocus)),
                     const SizedBox(width: 14),
                   ],
@@ -78,7 +80,7 @@ class DashHeader extends StatelessWidget {
               ),
             ),
           ),
-          if (isMobile)
+          if (isMobile && showSearch)
             Padding(
               padding: const EdgeInsets.fromLTRB(12, 0, 12, 10),
               child: _SearchField(theme: t, controller: search, focus: searchFocus),
