@@ -13,6 +13,21 @@ import 'package:http/http.dart' as http;
 import 'dash_apps.dart';
 import 'dash_theme.dart';
 
+/// Set these Dart defines on the Centralised App release that accompanies a
+/// VisitingCard deployment. Leave the release ID empty to publish no notice.
+const _visitingCardReleaseId = String.fromEnvironment(
+  'VISITINGCARD_RELEASE_ID',
+);
+const _visitingCardReleaseVersion = String.fromEnvironment(
+  'VISITINGCARD_RELEASE_VERSION',
+);
+const _visitingCardReleaseDate = String.fromEnvironment(
+  'VISITINGCARD_RELEASE_DATE',
+);
+const _visitingCardReleaseNotes = String.fromEnvironment(
+  'VISITINGCARD_RELEASE_NOTES',
+);
+
 enum NotifAction { none, requestAccess, pendingUsers, accessRequests }
 
 class AppNotification {
@@ -91,7 +106,10 @@ class NotificationController extends ChangeNotifier {
   void start() {
     load();
     _timer?.cancel();
-    _timer = Timer.periodic(const Duration(seconds: 60), (_) => load(silent: true));
+    _timer = Timer.periodic(
+      const Duration(seconds: 60),
+      (_) => load(silent: true),
+    );
   }
 
   @override
@@ -152,6 +170,31 @@ class NotificationController extends ChangeNotifier {
       var failed = false;
       final apps = enabledApps.map((a) => a.toLowerCase()).toSet();
       final name = formatPersonName(email);
+
+      // Release announcements are global release metadata, but scoped to the
+      // app access in this user's backend-issued session. Admin status alone
+      // does not make a user eligible for a VisitingCard announcement.
+      final releaseId = _visitingCardReleaseId.trim();
+      if (apps.contains('visitingcard') && releaseId.isNotEmpty) {
+        final version = _visitingCardReleaseVersion.trim();
+        final releaseDate = DateTime.tryParse(_visitingCardReleaseDate.trim());
+        final releaseNotes = _visitingCardReleaseNotes.trim();
+        built.add(
+          _Draft(
+            id: 'visitingcard-release:$releaseId',
+            title: version.isEmpty
+                ? 'VisitingCard has a new version'
+                : 'VisitingCard updated — v$version',
+            body: [
+              if (releaseNotes.isNotEmpty) releaseNotes,
+              'Please update VisitingCard on your mobile device to get the latest version.',
+            ].join(' '),
+            icon: Icons.system_update_alt_rounded,
+            color: const Color(0xFF14B8A6),
+            createdAt: releaseDate,
+          ),
+        );
+      }
 
       // Legacy flag: users who already saw the old "Welcome" item shouldn't get it again.
       final legacySeen =
@@ -215,7 +258,11 @@ class NotificationController extends ChangeNotifier {
         if (!reqs.failed) pendingAccessRequests = reqs.rows.length;
 
         if (users.rows.isNotEmpty) {
-          final first = _field(users.rows.first, ['fullName', 'email', 'username']);
+          final first = _field(users.rows.first, [
+            'fullName',
+            'email',
+            'username',
+          ]);
           built.add(
             _Draft(
               id: 'pending-users:${users.rows.length}',
@@ -231,7 +278,12 @@ class NotificationController extends ChangeNotifier {
         }
         if (reqs.rows.isNotEmpty) {
           final first = reqs.rows.first;
-          final user = _field(first, ['fullName', 'email', 'username', 'userName']);
+          final user = _field(first, [
+            'fullName',
+            'email',
+            'username',
+            'userName',
+          ]);
           built.add(
             _Draft(
               id: 'access-requests:${reqs.rows.length}',
@@ -253,7 +305,7 @@ class NotificationController extends ChangeNotifier {
       final seen = seenMap;
       final out = <AppNotification>[];
       for (final d in built) {
-        final at = seen.putIfAbsent(d.id, () => now);
+        final at = d.createdAt ?? seen.putIfAbsent(d.id, () => now);
         final isRead = d.defaultRead || read.contains(d.id);
         out.add(
           AppNotification(
@@ -269,7 +321,9 @@ class NotificationController extends ChangeNotifier {
         );
       }
       // Forget stale first-seen stamps (e.g. "pending-users:3" once the count moved on).
-      seen.removeWhere((k, _) => !built.any((d) => d.id == k) && k != 'welcome');
+      seen.removeWhere(
+        (k, _) => !built.any((d) => d.id == k) && k != 'welcome',
+      );
       _saveSeen(seen);
       out.sort((a, b) {
         if (a.isUnread != b.isUnread) return a.isUnread ? -1 : 1;
@@ -303,9 +357,13 @@ class NotificationController extends ChangeNotifier {
 
   Future<_Rows> _getList(String path, Map<String, String> headers) async {
     try {
-      final r = await http.get(Uri.parse('${ApiConfig.baseUrl}$path'), headers: headers);
+      final r = await http.get(
+        Uri.parse('${ApiConfig.baseUrl}$path'),
+        headers: headers,
+      );
       // 401/403: the API says this caller may not read it — show nothing.
-      if (r.statusCode != 200) return _Rows(const [], failed: r.statusCode >= 500);
+      if (r.statusCode != 200)
+        return _Rows(const [], failed: r.statusCode >= 500);
       return _Rows(json.decode(r.body) as List<dynamic>);
     } catch (_) {
       return const _Rows([], failed: true);
@@ -325,9 +383,15 @@ class NotificationController extends ChangeNotifier {
 
   static String _requestedApps(dynamic row) {
     if (row is! Map) return 'new app access';
-    final raw = row['requestedApps'] ?? row['requestedApp'] ?? row['appKeys'] ?? row['appKey'];
+    final raw =
+        row['requestedApps'] ??
+        row['requestedApp'] ??
+        row['appKeys'] ??
+        row['appKey'];
     if (raw == null) return 'new app access';
-    final apps = raw is List ? raw.map((a) => a.toString()).toList() : raw.toString().split(',');
+    final apps = raw is List
+        ? raw.map((a) => a.toString()).toList()
+        : raw.toString().split(',');
     final labels = apps
         .map((k) => k.trim().toLowerCase())
         .where((k) => k.isNotEmpty && k != 'null')
@@ -349,6 +413,7 @@ class _Draft {
   final Color color;
   final NotifAction action;
   final bool defaultRead;
+  final DateTime? createdAt;
   _Draft({
     required this.id,
     required this.title,
@@ -357,5 +422,6 @@ class _Draft {
     required this.color,
     this.action = NotifAction.none,
     this.defaultRead = false,
+    this.createdAt,
   });
 }
